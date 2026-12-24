@@ -427,12 +427,13 @@ def _transform_and_normalize_documents(
         mode = "mean_center"
     if mode == "whiten":
         mode = "whitening"
-    if mode not in {"none", "mean_center", "whitening"}:
+    if mode not in {"none", "mean_center", "whitening", "pca"}:
         raise ValueError(f"Unsupported pre_normalize_transform: {mode}")
 
     mean: np.ndarray | None = None
     whitening: np.ndarray | None = None
-    if mode in {"mean_center", "whitening"}:
+    projection: np.ndarray | None = None
+    if mode in {"mean_center", "whitening", "pca"}:
         mean_path = exp_dir / "embedding_transform_mean.pkl"
         if not mean_path.exists():
             if strict:
@@ -452,6 +453,17 @@ def _transform_and_normalize_documents(
             whitening = np.asarray(
                 load_artifact_pickle(whitening_path), dtype=np.float64
             )
+    if mode == "pca":
+        projection_path = exp_dir / "embedding_transform_projection.pkl"
+        if not projection_path.exists():
+            if strict:
+                raise FileNotFoundError(
+                    f"Embedding PCA projection not found: {projection_path}"
+                )
+        else:
+            projection = np.asarray(
+                load_artifact_pickle(projection_path), dtype=np.float64
+            )
 
     encoded_docs: list[np.ndarray] = []
     for raw_doc in raw_encoded_docs:
@@ -465,6 +477,8 @@ def _transform_and_normalize_documents(
             arr = arr - mean
         if whitening is not None:
             arr = arr @ whitening
+        if projection is not None:
+            arr = arr @ projection
         encoded_docs.append(_normalize_rows(arr))
     return encoded_docs
 

@@ -227,3 +227,45 @@ def test_device_resolver_handles_auto_and_explicit_cuda(
     assert resolve_topic_word_encoder_device("cuda:1") == "cuda:1"
     with pytest.raises(RuntimeError, match="out of range"):
         resolve_topic_word_encoder_device("cuda:2")
+
+
+def _write_training_cache(root, documents, *, dimension: int = 3):
+    from src.utils.document_embedding_cache import load_or_build_document_cache
+
+    def encode(sentences):
+        return np.full((len(sentences), dimension), float(len(sentences[0])))
+
+    cache = load_or_build_document_cache(
+        root,
+        dataset_tag="toy",
+        encoder_payload={"model_name": "fake", "encode_prefix": None},
+        documents=[list(doc.sentences_raw) for doc in documents],
+        encode=encode,
+        device="cpu",
+    )
+    return cache.cache_dir
+
+
+def test_encode_sentence_corpus_reads_training_cache(tmp_path, monkeypatch) -> None:
+    documents = [_document("aa", "bbb"), _document(), _document("c")]
+    cache_dir = _write_training_cache(tmp_path, documents)
+    encoder = _FakeEncoder()
+    monkeypatch.setenv("SST_TOPIC_WORD_EMBEDDING_CACHE_DIR", str(cache_dir))
+
+    corpus = encode_sentence_corpus(encoder=encoder, documents=documents, batch_size=8)
+
+    assert encoder.calls == []
+    assert corpus.total_sentences == 3
+    np.testing.assert_array_equal(corpus.document(0)[:, 0], [2.0, 2.0])
+    assert corpus.document(1).shape == (0, 3)
+    np.testing.assert_array_equal(corpus.document(2)[:, 0], [1.0])
+
+
+def test_encode_sentence_corpus_cache_miss_is_an_error(tmp_path, monkeypatch) -> None:
+    cache_dir = _write_training_cache(tmp_path, [_document("aa")])
+    monkeypatch.setenv("SST_TOPIC_WORD_EMBEDDING_CACHE_DIR", str(cache_dir))
+
+    with pytest.raises(FileNotFoundError, match="not in the embedding cache"):
+        encode_sentence_corpus(
+            encoder=_FakeEncoder(), documents=[_document("zz")], batch_size=8
+        )

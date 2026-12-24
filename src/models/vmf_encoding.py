@@ -35,8 +35,10 @@ class VMFDocumentEncoder:
         whitening_eps: float,
         log,
         progress: ProgressReporter | None = None,
+        pca_components: int | None = None,
     ) -> None:
         self.encoder = encoder
+        # Dimension of the raw encoder output (the input of the transform).
         self.embedding_size = int(embedding_size)
         self.pre_normalize_transform = normalize_pre_normalize_transform(
             pre_normalize_transform
@@ -44,10 +46,18 @@ class VMFDocumentEncoder:
         self.whitening_eps = float(whitening_eps)
         self.log = log
         self.progress = progress or TqdmProgressReporter()
+        self.pca_components = None if pca_components is None else int(pca_components)
         self.embedding_preprocessor = EmbeddingPreprocessor(
             mode=self.pre_normalize_transform,
             whitening_eps=self.whitening_eps,
+            pca_components=self.pca_components,
         )
+
+    @property
+    def output_embedding_size(self) -> int:
+        """Dimension of the transformed, normalized vectors (m under "pca", else the encoder dim)."""
+        output_dim = self.embedding_preprocessor.output_dim
+        return self.embedding_size if output_dim is None else int(output_dim)
 
     def iter_raw_encoded_document_batches(
         self, corpus: Sequence[Sequence[str]]
@@ -86,7 +96,7 @@ class VMFDocumentEncoder:
         enc = self.encoder.encode(doc)
         arr = np.asarray(enc, dtype=np.float64)
         if arr.size == 0:
-            return np.zeros((0, self.embedding_size), dtype=self.STORAGE_DTYPE)
+            return np.zeros((0, self.output_embedding_size), dtype=self.STORAGE_DTYPE)
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
 

@@ -19,8 +19,16 @@ from src.baselines.models.sentlda_numba import (
     resolve_sentlda_backend,
 )
 from src.baselines.params import SentLdaParams, parse_sentlda_params
-from src.core.artifacts import load_artifact_json, load_artifact_pickle
+from src.core.artifacts import load_artifact_json, load_artifact_pickle, save_json
 from src.data.preprocessing import PreprocessedDocument
+from src.evaluation.foldin.artifacts import (
+    FoldInLayout,
+    expected_counts_filename,
+    foldin_is_current,
+    read_foldin_meta,
+)
+from src.evaluation.foldin.sentlda import sentlda_foldin_fingerprint
+from src.evaluation.word_based.topic_assignment import CollapsedFoldInConfig
 
 
 def _doc(*sentences: list[str]) -> PreprocessedDocument:
@@ -314,3 +322,55 @@ def test_sentlda_public_api_supports_backend_parameter(
         persisted_loglik,
         train_result.train_sentence_topic_loglik,
     )
+
+    # The fold-in theta of both splits is written by default, under the run's
+    # fingerprint: the post-hoc command recognizes it and skips the run.
+    condition_dir = tmp_path / "artifacts"
+    save_json({"condition_fingerprint": "fp"}, condition_dir / "metadata.json")
+    persisted = persist_sentlda_run(
+        train_result=train_result,
+        infer_result=infer_result,
+        train_dir=condition_dir / "params",
+        infer_dir=condition_dir / "infer",
+        category="all",
+        condition_fingerprint="fp",
+        dataset="dummy",
+    )
+    layout = FoldInLayout.for_model("sentlda", category="all")
+    for split, documents, final in (
+        ("train", 2, train_result.train_doc_topic),
+        ("test", 2, infer_result.test_doc_topic),
+    ):
+        counts = np.asarray(
+            load_artifact_pickle(
+                condition_dir / expected_counts_filename(split, layout)
+            )
+        )
+        assert counts.shape == (documents, 3)
+        assert np.allclose(counts.sum(axis=1), np.asarray(final).sum(axis=1))
+        assert foldin_is_current(
+            condition_dir,
+            split=split,
+            fingerprint=sentlda_foldin_fingerprint(
+                condition_dir, split=split, config=CollapsedFoldInConfig()
+            ),
+            layout=layout,
+        )
+    assert persisted.extras["train_doc_topic_foldin_counts"].exists()
+    assert persisted.extras["test_doc_topic_foldin_counts"].exists()
+    assert (
+        read_foldin_meta(condition_dir)["splits"]["train"]["written_by"] == "training"
+    )
+
+    # foldin=False leaves the run without them.
+    bare_dir = tmp_path / "bare"
+    bare = persist_sentlda_run(
+        train_result=train_result,
+        infer_result=infer_result,
+        train_dir=bare_dir / "params",
+        infer_dir=bare_dir / "infer",
+        category="all",
+        foldin=False,
+    )
+    assert "train_doc_topic_foldin_counts" not in bare.extras
+    assert not (bare_dir / "foldin_meta.json").exists()

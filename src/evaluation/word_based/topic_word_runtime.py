@@ -464,11 +464,16 @@ def _vmf_embedding_preprocessor(
     """
 
     mode = str(params.get("pre_normalize_transform", "none")).lower()
-    preprocessor = EmbeddingPreprocessor(mode=mode)
+    pca_components = params.get("pca_components")
+    preprocessor = EmbeddingPreprocessor(
+        mode=mode,
+        pca_components=None if pca_components is None else int(pca_components),
+    )
     mean_path = condition_dir / "embedding_transform_mean.pkl"
     whitening_path = condition_dir / "embedding_transform_whitening_matrix.pkl"
+    projection_path = condition_dir / "embedding_transform_projection.pkl"
     if mode == "none":
-        for path in (mean_path, whitening_path):
+        for path in (mean_path, whitening_path, projection_path):
             if path.exists():
                 raise ValueError(
                     "pre_normalize_transform='none' but a transform artifact "
@@ -491,6 +496,18 @@ def _vmf_embedding_preprocessor(
     elif whitening_path.exists():
         raise ValueError(
             f"pre_normalize_transform={mode!r} does not use {whitening_path}"
+        )
+    if mode == "pca":
+        if not projection_path.exists():
+            raise FileNotFoundError(
+                f"pre_normalize_transform='pca' requires {projection_path}"
+            )
+        preprocessor.projection_ = np.asarray(
+            load_artifact_pickle(projection_path), dtype=np.float64
+        )
+    elif projection_path.exists():
+        raise ValueError(
+            f"pre_normalize_transform={mode!r} does not use {projection_path}"
         )
     preprocessor._fitted = True
     return preprocessor

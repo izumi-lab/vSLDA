@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Literal
 
+from src.core.extensions import call_extension
+
 TaskRunner = Callable[..., Any]
 RunFromConfigRunner = Callable[["RunFromConfigContext"], Any]
 OutputKind = Literal["none", "path", "payload", "text"]
@@ -526,3 +528,5 @@ def register_builtin_tasks() -> None:
         runner=run_cross_model_pair_diagnostics,
         output_kind="path",
     )
+    # Tasks of an optional sibling package (no-op when there is none).
+    call_extension("register_tasks", register_task)

@@ -9,8 +9,10 @@ from src.baselines.dataset_adapters import use_legacy_category_behavior
 from src.baselines.model_kinds import baseline_method_kind
 from src.baselines.params import (
     DEFAULT_PRETRAINED_WORD2VEC,
+    baseline_params_to_identity_options,
     baseline_params_to_options,
     baseline_params_to_variant,
+    drop_added_defaults,
     format_covariance_variant,
     format_prior_scale_variant,
     normalize_baseline_params,
@@ -521,7 +523,9 @@ def _build_baseline_identity(
         runner=request.name,
         baseline_params=baseline_params,
     ) or baseline_params_to_variant(baseline_params)
-    fingerprint_params = baseline_params_to_options(baseline_params)
+    fingerprint_params = drop_added_defaults(
+        baseline_params_to_identity_options(baseline_params)
+    )
     # The default covariance type is dropped from the fingerprint so that the condition ids of
     # the full-covariance runs recorded before the reduced variants existed stay unchanged.
     if fingerprint_params.get("covariance_type") == "full":

@@ -33,7 +33,10 @@ def evaluate_from_history(average_ll_history: Sequence[float]) -> EvalResult:
         return EvalResult()
 
     avg_ll = float(average_ll_history[-1])
-    perp = math.exp(-avg_ll)
+    try:
+        perp = math.exp(-avg_ll)
+    except OverflowError:  # e.g. whitened embeddings: avg_ll < -709
+        perp = math.inf
     return EvalResult(avg_log_likelihood=avg_ll, perplexity=perp)
 
 

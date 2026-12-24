@@ -226,6 +226,62 @@ def test_experiments_run_accepts_encoder_overrides(monkeypatch, tmp_path: Path) 
     assert captured["strip_terminal_normalize"] is False
 
 
+def test_experiments_run_passes_encoder_preset(monkeypatch, tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("{}", encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    def _fake_run_experiments_workflow(**kwargs) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(
+        "src.cli.workflows.run_experiments_workflow",
+        _fake_run_experiments_workflow,
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "experiments",
+            "run",
+            "--config",
+            str(config_path),
+            "--encoder-preset",
+            "qwen3",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["encoder_preset"] == "qwen3"
+    assert captured["encoder_model"] is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--encoder-preset", "no-such-encoder"],
+        ["--encoder-preset", "qwen3", "--encoder-model", "baai/bge-base-en-v1.5"],
+    ],
+)
+def test_experiments_run_rejects_bad_encoder_preset(
+    monkeypatch, tmp_path: Path, extra: list[str]
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("{}", encoding="utf-8")
+    called: list[bool] = []
+    monkeypatch.setattr(
+        "src.cli.workflows.run_experiments_workflow",
+        lambda **kwargs: called.append(True),
+    )
+
+    result = runner.invoke(
+        app, ["experiments", "run", "--config", str(config_path), *extra]
+    )
+
+    assert result.exit_code != 0
+    assert not called
+
+
 def test_evaluation_classify_limited_requires_ratio_or_count() -> None:
     result = runner.invoke(app, ["evaluation", "classify-limited"])
     assert result.exit_code != 0

@@ -45,6 +45,16 @@ def register_experiment_commands(experiments_app: typer.Typer) -> None:
                 "of the condition fingerprint, so a GPU-less host trains the same conditions."
             ),
         ),
+        encoder_preset: Optional[str] = typer.Option(
+            None,
+            "--encoder-preset",
+            help=(
+                "Replace the config's encoder model, prefix/prompt, model kwargs and "
+                "truncate_dim with a named preset of src/utils/encoder_profiles.py "
+                "(ENCODER_PRESETS, e.g. ruri130, qwen3, bgebase); device and "
+                "pre_normalize_transform stay as configured. Not with --encoder-model."
+            ),
+        ),
         prior_scale: Optional[float] = typer.Option(
             None,
             "--prior-scale",
@@ -122,9 +132,40 @@ def register_experiment_commands(experiments_app: typer.Typer) -> None:
         category: list[str] = typer.Option([], "--category"),
         topic: list[int] = typer.Option([], "--topic"),
         iteration: list[int] = typer.Option([], "--iteration"),
+        embedding_cache_root: Optional[Path] = typer.Option(
+            None,
+            "--embedding-cache-root",
+            file_okay=False,
+            help=(
+                "Opt-in on-disk cache of the per-document encoder outputs of vSLDA "
+                "training (sets SST_EMBEDDING_CACHE_ROOT for this process and its "
+                "workers). Written on the first run, read afterwards; bit-identical "
+                "trainer inputs, not part of the condition fingerprint."
+            ),
+        ),
     ) -> None:
         from src.cli.workflows import run_experiments_workflow
 
+        if embedding_cache_root is not None:
+            import os
+
+            from src.utils.document_embedding_cache import ENV_VAR
+
+            os.environ[ENV_VAR] = str(embedding_cache_root.resolve())
+        if encoder_preset is not None:
+            if encoder_model is not None:
+                raise typer.BadParameter(
+                    "use either --encoder-preset or --encoder-model, not both",
+                    param_hint="--encoder-preset",
+                )
+            from src.utils.encoder_profiles import encoder_preset as _check_preset
+
+            try:
+                _check_preset(encoder_preset)
+            except ValueError as exc:
+                raise typer.BadParameter(
+                    str(exc), param_hint="--encoder-preset"
+                ) from exc
         if prior_scale is not None:
             try:
                 format_prior_scale_variant(prior_scale)
@@ -150,6 +191,7 @@ def register_experiment_commands(experiments_app: typer.Typer) -> None:
             encoder_model=encoder_model,
             strip_terminal_normalize=strip_terminal_normalize,
             encoder_device=encoder_device,
+            encoder_preset=encoder_preset,
             prior_scale=prior_scale,
             word2vec=word2vec,
             covariance_type=covariance_type,

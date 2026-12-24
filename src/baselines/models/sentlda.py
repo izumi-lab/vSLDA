@@ -658,6 +658,57 @@ def infer_sentlda(
     )
 
 
+def _write_training_foldin(
+    *,
+    train_result: SentLdaTrainResult,
+    infer_result: SentLdaInferResult,
+    train_dir: Path,
+    infer_dir: Path,
+    category: str,
+    condition_fingerprint: str | None,
+    dataset: str | None,
+    data_run: str,
+) -> dict[str, Path]:
+    """Write the collapsed fold-in theta of both splits (the vMF Sentence LDA
+    estimator) next to the run's other artifacts.
+
+    The sentence likelihoods come from the model state just saved, through the
+    same functions and fingerprint as ``evaluation vmf-foldin-theta --model
+    sentlda`` (:mod:`src.evaluation.foldin.sentlda`), so the post-hoc command
+    recognizes these artifacts as current and skips the run. Returns the pointer
+    artifact keys with their absolute paths.
+    """
+
+    from src.evaluation.foldin.artifacts import write_foldin_artifacts
+    from src.evaluation.foldin.sentlda import compute_sentlda_foldin
+
+    condition_dir = Path(train_dir).parent
+    if Path(infer_dir).parent != condition_dir:
+        raise ValueError(
+            f"train_dir {train_dir} and infer_dir {infer_dir} must share a run directory"
+        )
+    artifacts: dict[str, Path] = {}
+    for split, documents in (
+        ("train", train_result.train_preprocessed),
+        ("test", infer_result.test_preprocessed),
+    ):
+        if not documents:
+            continue
+        result = compute_sentlda_foldin(
+            condition_dir,
+            documents=documents,
+            split=split,
+            dataset=str(dataset or ""),
+            data_run=str(data_run),
+            category=category,
+            condition_fp=condition_fingerprint or "",
+            extra_metadata={"written_by": "training"},
+        )
+        written = write_foldin_artifacts(condition_dir, result=result)
+        artifacts.update({key: condition_dir / name for key, name in written.items()})
+    return artifacts
+
+
 def persist_sentlda_run(
     *,
     train_result: SentLdaTrainResult,
@@ -665,7 +716,15 @@ def persist_sentlda_run(
     train_dir: Path,
     infer_dir: Path,
     category: str,
+    foldin: bool = True,
+    condition_fingerprint: str | None = None,
+    dataset: str | None = None,
+    data_run: str = "default",
 ) -> BaselineArtifacts:
+    """Persist the run; with ``foldin`` (the default) the collapsed fold-in theta of
+    both splits is written as well (``params/<category>_doc_topic_foldin*.pkl``,
+    ``infer/<category>_doc_topic_foldin*.pkl``, ``foldin_meta.json``)."""
+
     train_dir.mkdir(parents=True, exist_ok=True)
     infer_dir.mkdir(parents=True, exist_ok=True)
 
@@ -806,33 +865,43 @@ def persist_sentlda_run(
         infer_dir=infer_dir,
     )
 
+    extras: dict[str, Path] = {
+        "vocabulary": vocab_path,
+        "params_json": params_path,
+        "model_state": saved["model_state"],
+        "phi": saved["phi"],
+        "train_sentence_topic_soft": saved["train_sentence_topic_soft"],
+        "test_sentence_topic_soft": saved["test_sentence_topic_soft"],
+        "train_sentence_topic_loglik": saved["train_sentence_topic_loglik"],
+        "test_sentence_topic_loglik": saved["test_sentence_topic_loglik"],
+        "train_sentence_topic_logprior": saved["train_sentence_topic_logprior"],
+        "test_sentence_topic_logprior": saved["test_sentence_topic_logprior"],
+        "train_preprocessed": saved["train_preprocessed"],
+        "infer_preprocessed": saved["infer_preprocessed"],
+        "train_preprocessing_selection": selection_saved[
+            "train_preprocessing_selection"
+        ],
+        "infer_preprocessing_selection": selection_saved[
+            "infer_preprocessing_selection"
+        ],
+        "train_sentence_topic_assignments": saved["train_sentence_topic_assignments"],
+        "infer_sentence_topic_assignments": saved["infer_sentence_topic_assignments"],
+    }
+    if foldin:
+        extras.update(
+            _write_training_foldin(
+                train_result=train_result,
+                infer_result=infer_result,
+                train_dir=train_dir,
+                infer_dir=infer_dir,
+                category=category,
+                condition_fingerprint=condition_fingerprint,
+                dataset=dataset,
+                data_run=data_run,
+            )
+        )
     return BaselineArtifacts(
         train_path=saved["train_path"],
         infer_path=saved["infer_path"],
-        extras={
-            "vocabulary": vocab_path,
-            "params_json": params_path,
-            "model_state": saved["model_state"],
-            "phi": saved["phi"],
-            "train_sentence_topic_soft": saved["train_sentence_topic_soft"],
-            "test_sentence_topic_soft": saved["test_sentence_topic_soft"],
-            "train_sentence_topic_loglik": saved["train_sentence_topic_loglik"],
-            "test_sentence_topic_loglik": saved["test_sentence_topic_loglik"],
-            "train_sentence_topic_logprior": saved["train_sentence_topic_logprior"],
-            "test_sentence_topic_logprior": saved["test_sentence_topic_logprior"],
-            "train_preprocessed": saved["train_preprocessed"],
-            "infer_preprocessed": saved["infer_preprocessed"],
-            "train_preprocessing_selection": selection_saved[
-                "train_preprocessing_selection"
-            ],
-            "infer_preprocessing_selection": selection_saved[
-                "infer_preprocessing_selection"
-            ],
-            "train_sentence_topic_assignments": saved[
-                "train_sentence_topic_assignments"
-            ],
-            "infer_sentence_topic_assignments": saved[
-                "infer_sentence_topic_assignments"
-            ],
-        },
+        extras=extras,
     )

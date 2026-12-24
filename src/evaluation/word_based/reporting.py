@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from src.baselines.params import (
@@ -49,6 +50,24 @@ def _evaluation_vocabulary_restriction(
     }
 
 
+_VOCABULARY_FILTER_FLAG_LABELS = (
+    ("dict_exclude_single_alpha", "a1"),
+    ("dict_exclude_with_digit", "dig"),
+    ("dict_exclude_hiragana_only", "hira"),
+    ("dict_noun_only", "noun"),
+)
+
+
+def vocabulary_filters_label(filters: Mapping[str, object]) -> str:
+    """Compact label of the V_eval word filters, e.g. ``vocab-a1-noun-g10``."""
+
+    parts = [label for key, label in _VOCABULARY_FILTER_FLAG_LABELS if filters.get(key)]
+    group_df = int(filters.get("dict_min_group_df", 0) or 0)  # type: ignore[arg-type]
+    if group_df > 0:
+        parts.append(f"g{group_df}")
+    return "vocab-" + "-".join(parts)
+
+
 def _vocabulary_restriction_label(restriction: dict[str, object]) -> str:
     minimum = int(restriction["reference_min_df"])  # type: ignore[arg-type]
     ratio = float(restriction["reference_max_df_ratio"])  # type: ignore[arg-type]
@@ -92,6 +111,7 @@ def build_output_condition_id(
     dict_no_above: float | None = None,
     reference_min_df: int = 0,
     reference_max_df_ratio: float = 1.0,
+    vocabulary_filters: Mapping[str, object] | None = None,
 ) -> tuple[str, str]:
     # The reference-frequency band is opt-in. When it is inactive the payload is
     # left untouched so condition ids stay byte-identical to historical runs.
@@ -149,6 +169,11 @@ def build_output_condition_id(
         fingerprint_payload["evaluation_vocabulary_restriction"] = (
             vocabulary_restriction
         )
+    # Opt-in word filters of V_eval; absent (None) for every historical run.
+    if vocabulary_filters:
+        fingerprint_payload["evaluation_vocabulary_filters"] = dict(
+            sorted(vocabulary_filters.items())
+        )
     return build_condition_id(
         iteration=int(min(iterations)),
         num_topics=int(num_topics),
@@ -178,6 +203,11 @@ def build_output_condition_id(
             *(
                 [_vocabulary_restriction_label(vocabulary_restriction)]
                 if vocabulary_restriction is not None
+                else []
+            ),
+            *(
+                [vocabulary_filters_label(vocabulary_filters)]
+                if vocabulary_filters
                 else []
             ),
         ],

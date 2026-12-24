@@ -937,9 +937,12 @@ def test_runner_uses_first_party_pipeline(
 
 
 def test_run_ctm_respects_explicit_legacy_preprocessing_override(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
+    # keep the run pointer out of the real results tree
+    monkeypatch.setattr("src.core.paths.BASELINE_RESULTS_ROOT", tmp_path)
 
     monkeypatch.setattr(
         "src.baselines.adapters.use_legacy_category_behavior",

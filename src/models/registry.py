@@ -15,6 +15,11 @@ from src.data.preprocessing import SelectedCorpus, select_modelable_documents
 from src.models.contracts import ModelArtifacts, ModelRunnerSpec, ModelRunRequest
 from src.models.vmf_artifacts import build_vmf_run_output_payload, save_vmf_run_outputs
 from src.models.vmf_sentence_lda import VMFLDATrainer
+from src.utils.document_embedding_cache import (
+    CachedSentenceEncoder,
+    cache_root_from_env,
+    load_or_build_document_cache,
+)
 from src.utils.encoder import SentenceEncoder
 from src.utils.encoder_inputs import (
     fit_encoder_on_sentences,
@@ -78,6 +83,8 @@ class VmfRequestOptions:
     condition_fingerprint: str | None = None
     saem_decay: float = 1.0
     kappa_solver: str = "newton"
+    # Number of principal components under encoder.pre_normalize_transform == "pca".
+    encoder_pca_components: int | None = None
 
     @classmethod
     def from_request_options(cls, options: dict[str, Any]) -> "VmfRequestOptions":
@@ -119,6 +126,7 @@ class VmfRequestOptions:
             num_components=options.get("num_components", 1),
             encoder_pre_normalize_transform=options["encoder_pre_normalize_transform"],
             encoder_whitening_eps=options["encoder_whitening_eps"],
+            encoder_pca_components=options.get("encoder_pca_components"),
             algorithm_variant=options.get("algorithm_variant"),
             num_iterations=options["num_iterations"],
             gibbs_sweeps=options["gibbs_sweeps"],
@@ -339,9 +347,39 @@ def _run_vmf_request(request: ModelRunRequest) -> ModelArtifacts:
     fit_encoder_on_sentences(encoder, train_preprocessed)
     corpus = sentence_corpus_for_encoder(train_preprocessed, encoder)
     test_corpus = sentence_corpus_for_encoder(test_preprocessed, encoder)
+    document_cache_report = None
+    training_encoder = encoder
+    document_cache_root = cache_root_from_env()
+    if document_cache_root is not None:
+        # Opt-in (SST_EMBEDDING_CACHE_ROOT): the per-document encoder outputs are
+        # read from / written to disk; the trainer sees bit-identical arrays.
+        document_cache = load_or_build_document_cache(
+            document_cache_root,
+            dataset_tag=Path(options.train_csvs[0]).parent.name,
+            encoder_payload={
+                "model_name": options.encoder_name,
+                "encode_prefix": options.encoder_prefix,
+                "backend": options.encoder_backend,
+                "pooling": options.encoder_pooling,
+                "encode_prompt": options.encoder_prompt,
+                "encode_prompt_name": options.encoder_prompt_name,
+                "encode_batch_size": options.encoder_encode_batch_size,
+                "model_kwargs": options.encoder_model_kwargs,
+                "tokenizer_kwargs": options.encoder_tokenizer_kwargs,
+                "normalize_embeddings": options.encoder_normalize_embeddings,
+                "truncate_dim": options.encoder_truncate_dim,
+                "strip_terminal_normalize": options.encoder_strip_terminal_normalize,
+            },
+            documents=list(corpus) + list(test_corpus),
+            encode=encoder.encode,
+            device=options.encoder_device,
+            log=options.logger,
+        )
+        training_encoder = CachedSentenceEncoder(encoder, document_cache)
+        document_cache_report = document_cache.report()
     trainer = VMFLDATrainer(
         corpus=corpus,
-        encoder=encoder,
+        encoder=training_encoder,
         num_topics=request.num_topics,
         alpha=options.alpha,
         kappa=options.kappa_default,
@@ -349,6 +387,7 @@ def _run_vmf_request(request: ModelRunRequest) -> ModelArtifacts:
         num_components=options.num_components,
         pre_normalize_transform=options.encoder_pre_normalize_transform,
         whitening_eps=options.encoder_whitening_eps,
+        pca_components=options.encoder_pca_components,
         algorithm_variant=options.algorithm_variant,
         saem_burn_in=options.saem_burn_in,
         saem_decay=options.saem_decay,
@@ -453,6 +492,11 @@ def _run_vmf_request(request: ModelRunRequest) -> ModelArtifacts:
                 "pre_normalize_transform": embedding_cache.pre_normalize_transform,
                 "reused_for_training_iterations": embedding_cache.reused_for_training_iterations,
                 "reused_for_avg_log_likelihood": embedding_cache.reused_for_avg_log_likelihood,
+                **(
+                    {"document_embedding_cache": document_cache_report}
+                    if document_cache_report is not None
+                    else {}
+                ),
             },
             metrics={
                 "category": request.category,

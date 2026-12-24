@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
+import os
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from src.data.preprocessing import PreprocessedDocument
+from src.utils.document_embedding_cache import document_key
 from src.utils.encoder import SentenceEncoder
 from src.utils.encoder_profiles import normalize_encoder_backend
 
@@ -80,6 +84,71 @@ def flatten_encoder_sentences(
     return sentences, offsets
 
 
+#: Opt-in: a training-time document embedding cache directory
+#: (``<root>/<dataset>/<encoder fp>/<corpus sha>``, see
+#: :mod:`src.utils.document_embedding_cache`) whose stored encoder outputs are
+#: read instead of encoding the corpus again.  Unset, nothing changes.
+TOPIC_WORD_CACHE_DIR_ENV_VAR = "SST_TOPIC_WORD_EMBEDDING_CACHE_DIR"
+
+
+def _embeddings_from_training_cache(
+    cache_dir: Path,
+    *,
+    encoder: SentenceEncoder,
+    documents: Sequence[PreprocessedDocument],
+    use_tokenized: bool,
+    expected_dim: int,
+) -> np.ndarray:
+    """Concatenated cached encoder outputs of ``documents`` in corpus order.
+
+    Every non-empty document must be in the cache; a miss is an error rather
+    than a silent mix of cached and freshly encoded rows.
+    """
+
+    manifest = json.loads((cache_dir / "manifest.json").read_text(encoding="utf-8"))
+    if int(manifest.get("embedding_dim", -1)) != expected_dim:
+        raise ValueError(
+            f"embedding cache {cache_dir} has dim {manifest.get('embedding_dim')}, "
+            f"the encoder {expected_dim}"
+        )
+    cached_prefix = (manifest.get("encoder_payload") or {}).get("encode_prefix")
+    encoder_prefix = getattr(encoder, "_encode_prefix", None)
+    if (cached_prefix or None) != (encoder_prefix or None):
+        raise ValueError(
+            f"embedding cache {cache_dir} was written with prefix {cached_prefix!r}, "
+            f"the encoder uses {encoder_prefix!r}"
+        )
+    keys = json.loads((cache_dir / "keys.json").read_text(encoding="utf-8"))
+    stored = np.load(cache_dir / "embeddings.npy", allow_pickle=False, mmap_mode="r")
+    offsets = np.load(cache_dir / "doc_offsets.npy", allow_pickle=False)
+    index = {key: i for i, key in enumerate(keys)}
+    blocks: list[np.ndarray] = []
+    missing = 0
+    for document in documents:
+        sentences = (
+            list(document.sentences_joined)
+            if use_tokenized
+            else list(document.sentences_raw)
+        )
+        if not sentences:
+            continue
+        position = index.get(document_key(sentences))
+        if position is None:
+            missing += 1
+            continue
+        block = stored[int(offsets[position]) : int(offsets[position + 1])]
+        if block.shape[0] != len(sentences):
+            raise ValueError(f"cached rows differ from sentences in {cache_dir}")
+        blocks.append(np.asarray(block, dtype=np.float32))
+    if missing:
+        raise FileNotFoundError(
+            f"{missing} documents are not in the embedding cache {cache_dir}"
+        )
+    if not blocks:
+        return np.empty((0, expected_dim), dtype=np.float32)
+    return np.ascontiguousarray(np.concatenate(blocks, axis=0), dtype=np.float32)
+
+
 def encode_sentence_corpus(
     *,
     encoder: SentenceEncoder,
@@ -91,11 +160,33 @@ def encode_sentence_corpus(
     if resolved_batch_size <= 0:
         raise ValueError("batch_size must be > 0")
 
+    use_tokenized = bool(getattr(encoder, "accepts_tokenized", False))
     sentences, doc_offsets = flatten_encoder_sentences(
         documents,
-        use_tokenized=bool(getattr(encoder, "accepts_tokenized", False)),
+        use_tokenized=use_tokenized,
     )
     expected_dim = int(encoder.get_sentence_embedding_dimension())
+    cache_dir_value = os.environ.get(TOPIC_WORD_CACHE_DIR_ENV_VAR, "").strip()
+    if cache_dir_value and sentences:
+        embeddings = _embeddings_from_training_cache(
+            Path(cache_dir_value),
+            encoder=encoder,
+            documents=documents,
+            use_tokenized=use_tokenized,
+            expected_dim=expected_dim,
+        )
+        if embeddings.shape[0] != len(sentences):
+            raise ValueError(
+                "cached sentence rows differ from the corpus: "
+                f"rows={embeddings.shape[0]} sentences={len(sentences)}"
+            )
+        return EncodedSentenceCorpus(
+            embeddings=embeddings,
+            doc_offsets=doc_offsets,
+            num_documents=len(documents),
+            total_sentences=len(sentences),
+            embedding_dim=expected_dim,
+        )
     if not sentences:
         embeddings = np.empty((0, expected_dim), dtype=np.float32)
     else:

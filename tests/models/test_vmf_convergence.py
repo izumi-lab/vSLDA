@@ -193,3 +193,33 @@ def test_vmf_trainer_runs_with_each_pre_normalize_transform(transform: str) -> N
     )
     trainer.sample(num_iterations=2, num_sweeps=1, num_samples=1, estimate_alpha=False)
     assert trainer.assert_valid_state().is_valid is True
+
+
+def test_vmf_trainer_pca_transform_reduces_the_model_dimension() -> None:
+    set_global_seed(0)
+    rng = np.random.default_rng(seed=0)
+    corpus, embedding_map = _build_two_cluster_corpus(rng, docs_per_cluster=5)
+
+    trainer = VMFLDATrainer(
+        corpus=corpus,
+        encoder=_DeterministicEncoder(embedding_map, dim=8),
+        num_topics=2,
+        alpha=1.0,
+        kappa=10.0,
+        num_components=1,
+        pre_normalize_transform="pca",
+        pca_components=4,
+        log=logging.getLogger("test-vmf-pca"),
+    )
+    assert trainer.embedding_size == 4
+    assert trainer.document_encoder.embedding_size == 8
+    assert trainer.document_encoder.output_embedding_size == 4
+    assert trainer.embedding_preprocessor.projection_.shape == (8, 4)
+    assert trainer.topic_means.shape == (2, 4)
+    assert trainer.component_means.shape == (2, 1, 4)
+    assert all(doc.shape[1] == 4 for doc in trainer.encoded_corpus)
+    assert trainer.inferencer.embedding_size == 4
+    trainer.sample(num_iterations=2, num_sweeps=1, num_samples=1, estimate_alpha=False)
+    assert trainer.assert_valid_state().is_valid is True
+    assert trainer.topic_means.shape == (2, 4)
+    np.testing.assert_allclose(np.linalg.norm(trainer.topic_means, axis=1), 1.0)

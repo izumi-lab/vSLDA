@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from sys import stderr
 from time import perf_counter
@@ -16,6 +17,10 @@ from src.data.splits import load_filtered_split_texts
 from src.data.text_processing import tokenize_documents as tokenize_documents_shared
 from src.data.text_processing import (
     tokenize_sentence_documents as tokenize_sentence_documents_shared,
+)
+from src.utils.japanese_tokenizer import (
+    is_japanese_content_noun,
+    is_japanese_language,
 )
 from src.utils.logging import get_logger, get_progress_bar
 
@@ -73,12 +78,19 @@ def load_documents(
     exclude_labels: set[str] | None = None,
     split_csvs: tuple[str, ...] | None = None,
     target_column: str = "target_str",
+    data_column: str = "data",
 ) -> list[str]:
+    """One value of ``data_column`` per kept row (the text by default).
+
+    Any other column (e.g. an author id) comes back aligned with the texts, since
+    the same row filter applies.
+    """
     if split_csvs:
         return load_filtered_split_texts_from_csvs(
             dataset=dataset,
             csv_paths=split_csvs,
             category=category,
+            data_column=data_column,
             target_column=target_column,
             exclude_labels=exclude_labels,
         )
@@ -86,7 +98,7 @@ def load_documents(
         dataset,
         category,
         split,
-        data_column="data",
+        data_column=data_column,
         target_column=target_column,
         exclude_labels=exclude_labels,
     )
@@ -195,6 +207,9 @@ def build_dictionary_and_corpus(
     reference_num_docs: int | None = None,
     reference_min_df: int = 0,
     reference_max_df_ratio: float = 1.0,
+    document_groups: Sequence[str] | None = None,
+    dict_min_group_df: int = 0,
+    keep_token: Callable[[str], bool] | None = None,
 ) -> tuple[Dictionary, list[list[tuple[int, int]]]]:
     """Build the evaluation dictionary.
 
@@ -202,7 +217,22 @@ def build_dictionary_and_corpus(
     vocabulary by document frequency in the *reference* corpus used for
     coherence. The defaults (0 and 1.0) disable the restriction, so the
     dictionary is byte-for-byte identical to the pre-existing behaviour.
+
+    ``dict_min_group_df`` keeps only words that occur in documents of at least
+    that many distinct ``document_groups`` (one label per text, e.g. the author of
+    each document), so a word one author repeats across documents does not pass
+    ``dict_no_below`` on its own. ``keep_token`` is a further word predicate
+    (e.g. content nouns). Both are off by default.
     """
+
+    if int(dict_min_group_df) > 0:
+        if document_groups is None:
+            raise ValueError("document_groups is required when dict_min_group_df > 0")
+        if len(document_groups) != len(texts):
+            raise ValueError(
+                f"document_groups has {len(document_groups)} labels for "
+                f"{len(texts)} texts"
+            )
 
     reference_restricted = _reference_restriction_requested(
         reference_min_df=reference_min_df,
@@ -221,12 +251,23 @@ def build_dictionary_and_corpus(
 
     dictionary = Dictionary(texts)
     dictionary.filter_extremes(no_below=dict_no_below, no_above=dict_no_above)
+    group_df: dict[int, int] | None = None
+    if int(dict_min_group_df) > 0:
+        assert document_groups is not None
+        groups_by_token: dict[int, set[str]] = {}
+        for group, doc in zip(document_groups, texts):
+            for token_id in {dictionary.token2id.get(token) for token in doc}:
+                if token_id is not None:
+                    groups_by_token.setdefault(token_id, set()).add(str(group))
+        group_df = {token_id: len(seen) for token_id, seen in groups_by_token.items()}
     if (
         dict_exclude_tokens
         or dict_exclude_single_alpha
         or dict_exclude_with_digit
         or dict_exclude_hiragana_only
         or reference_restricted
+        or group_df is not None
+        or keep_token is not None
     ):
         # ratio 1.0 documents "no upper bound"; keeping a threshold there would
         # drop tokens present in every reference document as soon as a min_df is
@@ -254,6 +295,11 @@ def build_dictionary_and_corpus(
                 or (dict_exclude_with_digit and has_digit)
                 or (dict_exclude_hiragana_only and is_hiragana_only)
                 or outside_reference_band
+                or (
+                    group_df is not None
+                    and group_df.get(token_id, 0) < int(dict_min_group_df)
+                )
+                or (keep_token is not None and not keep_token(token))
             ):
                 bad_ids.append(token_id)
         if bad_ids:
@@ -469,6 +515,9 @@ def build_corpus_bundle(
     reference_num_docs: int | None = None,
     reference_min_df: int = 0,
     reference_max_df_ratio: float = 1.0,
+    dict_min_group_df: int = 0,
+    dict_group_column: str | None = None,
+    dict_noun_only: bool = False,
 ) -> tuple[list[list[str]], Dictionary, list[list[tuple[int, int]]]]:
     documents = load_documents(
         dataset=dataset,
@@ -487,6 +536,30 @@ def build_corpus_bundle(
         ja_dicdir=ja_dicdir,
         ja_require_unidic=ja_require_unidic,
     )
+    document_groups: list[str] | None = None
+    if int(dict_min_group_df) > 0:
+        if not dict_group_column:
+            raise ValueError("dict_group_column is required when dict_min_group_df > 0")
+        document_groups = load_documents(
+            dataset=dataset,
+            category=category,
+            split=split,
+            split_csvs=split_csvs,
+            target_column=target_column,
+            exclude_labels=exclude_labels,
+            data_column=dict_group_column,
+        )
+    keep_token: Callable[[str], bool] | None = None
+    if dict_noun_only:
+        if not is_japanese_language(language):
+            raise ValueError(
+                f"dict_noun_only is implemented for Japanese only (language={language})"
+            )
+        keep_token = partial(
+            is_japanese_content_noun,
+            dicdir=ja_dicdir,
+            require_unidic=ja_require_unidic,
+        )
     dictionary, corpus_bow = build_dictionary_and_corpus(
         texts,
         dict_no_below=dict_no_below,
@@ -499,5 +572,8 @@ def build_corpus_bundle(
         reference_num_docs=reference_num_docs,
         reference_min_df=reference_min_df,
         reference_max_df_ratio=reference_max_df_ratio,
+        document_groups=document_groups,
+        dict_min_group_df=dict_min_group_df,
+        keep_token=keep_token,
     )
     return texts, dictionary, corpus_bow

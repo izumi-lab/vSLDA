@@ -201,6 +201,7 @@ class VMFLDATrainer:
         max_kappa: float = 10_000.0,
         pre_normalize_transform: str = "none",
         whitening_eps: float = 1e-5,
+        pca_components: int | None = None,
         algorithm_variant: str | None = None,
         saem_burn_in: int | None = 5,
         saem_decay: float = 1.0,
@@ -233,9 +234,13 @@ class VMFLDATrainer:
                 Finite positive upper bound applied to learned κ values.
             pre_normalize_transform:
                 Embedding transform applied after encode and before L2 normalization.
-                One of: {"none", "mean_center", "whitening"}.
+                One of: {"none", "mean_center", "whitening", "pca"}.
             whitening_eps:
                 Positive stabilizer used only when pre_normalize_transform="whitening".
+            pca_components:
+                Number m of principal components kept when pre_normalize_transform="pca"
+                (mean-centring followed by projection onto the top-m eigenvectors of the
+                training covariance); the model then lives on the (m-1)-sphere.
             saem_burn_in:
                 Stochastic-approximation EM (Kuhn & Lavielle 2004): after this many outer
                 iterations T_0 the E-step statistics (n_k, r_k) are averaged with step size
@@ -295,10 +300,18 @@ class VMFLDATrainer:
             whitening_eps=whitening_eps,
             log=self.log,
             progress=self.progress,
+            pca_components=pca_components,
         )
         self.pre_normalize_transform = self.document_encoder.pre_normalize_transform
         self.whitening_eps = self.document_encoder.whitening_eps
+        self.pca_components = self.document_encoder.pca_components
         self.embedding_preprocessor = self.document_encoder.embedding_preprocessor
+        # Fit the embedding transform before any (K, d) array is allocated: under "pca" the
+        # model dimension is the number of components, not the encoder dimension. No random
+        # draw happens here, so the training trajectory of the other modes is unchanged.
+        encode_start = time.perf_counter()
+        self.document_encoder.fit_on_corpus(self.corpus)
+        self.embedding_size = self.document_encoder.output_embedding_size
         self.algorithm_variant = (
             None if algorithm_variant is None else str(algorithm_variant)
         )
@@ -371,8 +384,6 @@ class VMFLDATrainer:
 
         self.save_path = Path(save_path) if save_path is not None else None
 
-        encode_start = time.perf_counter()
-        self.document_encoder.fit_on_corpus(self.corpus)
         self.encoded_corpus = self.document_encoder.encode_corpus(
             self.corpus,
             desc="Encoding corpus",
@@ -1624,6 +1635,7 @@ class VMFLDATrainer:
             num_components=self.num_components,
             pre_normalize_transform=self.pre_normalize_transform,
             whitening_eps=self.whitening_eps,
+            pca_components=self.pca_components,
             algorithm_variant=self.algorithm_variant,
             topic_counts=self.topic_counts,
             topic_counts_per_doc=self.topic_counts_per_doc,

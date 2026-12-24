@@ -112,6 +112,24 @@ Common experiment options:
 
 - `--models vmf_sentence_lda,ctm` limits execution to selected models
 - `--category`, `--topic`, and repeated `--iteration` override selection axes
+- `--encoder-preset <tag>` swaps the config's encoder for a named entry of
+  `ENCODER_PRESETS` in `src/utils/encoder_profiles.py` (e.g. `ruri130`, `qwen3`,
+  `bgebase`): model, prefix, model kwargs and `truncate_dim` are replaced, while
+  device and `pre_normalize_transform` stay as configured. One config then
+  serves every encoder instead of one YAML copy each. It cannot be combined
+  with `--encoder-model`, which replaces the model name only. A preset may also
+  set `embedding_variant`, the label of the result path (hyphens only; the
+  default is the model alias): the `qwen3_d64` … `qwen3_d512` presets cut
+  Qwen3-Embedding-0.6B to its Matryoshka prefixes and are labelled
+  `qwen3-embedding-0-6b-d<N>` so they never share a `latest/` pointer or an
+  embedding cache with the 1024-dim runs.
+- `encoder.pre_normalize_transform: pca` with `encoder.pca_components: <m>`
+  (vSLDA only, YAML only) mean-centres the embeddings and projects them onto
+  the top-`m` principal components of the training sentences before the L2
+  normalisation; the model then has dimension `m`. The projection is stored
+  with the run (`embedding_transform_projection.pkl`) and applied again at
+  fold-in, the result path carries the suffix `-pca<m>`, and the
+  full-dimension embedding cache of the encoder is reused.
 - `experiments run-all` runs canonical presets in bulk
 
 Model kind is tracked explicitly in the runner registry and persisted baseline

@@ -194,7 +194,8 @@ def run_baseline_jobs(
             "execution_id": build_execution_id(prefix="baseline"),
             "seed": job.seed,
             "seed_base": job.seed_base,
-            # vmf.inference.foldin: MvTM writes its fold-in theta like the vMF runs.
+            # vmf.inference.foldin: MvTM and SentenceLDA write their fold-in theta
+            # like the vMF runs.
             "vmf_foldin": bool(getattr(job, "vmf_foldin", True)),
         },
         num_topics=job.num_topics,

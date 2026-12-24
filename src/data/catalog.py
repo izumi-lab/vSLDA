@@ -6,6 +6,7 @@ from typing import Optional, Sequence
 
 import pandas as pd
 
+from src.core.extensions import call_extension
 from src.core.paths import DATA_ROOT
 
 
@@ -42,8 +43,6 @@ DATASET_TARGETS: dict[str, dict[str, list[str]]] = {
             ],
         }
     ),
-    # EACL 2024 の配布 CSV をそのまま読むための別名（本家の train.py と同じカテゴリ定義）。
-    # 文分割だけが本稿の前処理と異なるので、その差の切り分けに使う。
     "nyt": _with_all(
         {
             "arts": ["dance", "music", "movies", "television"],
@@ -77,8 +76,9 @@ DATASET_TARGETS: dict[str, dict[str, list[str]]] = {
     ),
 }
 
-# EACL 2024 の配布 CSV をそのまま読むための別名（本家 train.py と同じカテゴリ定義）。
-# 文分割だけが本稿の前処理と異なるので、その差の切り分けに使う。
+# Alias for reading the EACL 2024 release CSV as is (same categories as the original
+# train.py). Only the sentence splitting differs from our preprocessing, so this
+# isolates the effect of that difference.
 DATASET_TARGETS["20newsgroup_eacl"] = DATASET_TARGETS["20newsgroup"]
 DATASET_ALIASES: dict[str, str] = {}
 
@@ -115,6 +115,8 @@ def register_dataset_alias(alias: str, canonical_name: str) -> None:
 def candidate_dataset_dirs(name: str) -> list[Path]:
     return [
         DATA_ROOT / name,
+        # Roots of an optional sibling package (none when there is no package).
+        *(call_extension("dataset_roots", name) or []),
     ]
 
 

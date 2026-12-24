@@ -78,6 +78,28 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dict_exclude_with_digit", action="store_true")
     parser.add_argument("--dict_exclude_hiragana_only", action="store_true")
     parser.add_argument(
+        "--dict-min-group-df",
+        "--dict_min_group_df",
+        type=int,
+        default=0,
+        help=(
+            "Keep evaluation-dictionary words occurring in documents of at least "
+            "this many distinct --dict-group-column values. 0 (default) disables it."
+        ),
+    )
+    parser.add_argument(
+        "--dict-group-column",
+        "--dict_group_column",
+        default=None,
+        help="Split-CSV column grouping documents for --dict-min-group-df.",
+    )
+    parser.add_argument(
+        "--dict-noun-only",
+        "--dict_noun_only",
+        action="store_true",
+        help="Keep content nouns only in the evaluation dictionary (Japanese).",
+    )
+    parser.add_argument(
         "--reference-min-df",
         "--reference_min_df",
         type=int,

@@ -141,7 +141,7 @@ def audit_model_artifacts(*, model: str, condition_dir: Path) -> ArtifactAuditRe
                     )
 
     # vMF transform files are conditional on the saved transform mode
-    # (params.json key "pre_normalize_transform": none | mean_center | whitening).
+    # (params.json key "pre_normalize_transform": none | mean_center | whitening | pca).
     if normalized == "vmf_sentence_lda":
         params_path = condition_dir / "params.json"
         if params_path.exists():
@@ -149,12 +149,15 @@ def audit_model_artifacts(*, model: str, condition_dir: Path) -> ArtifactAuditRe
             transform = str(params.get("pre_normalize_transform", "none")).lower()
             mean_path = condition_dir / "embedding_transform_mean.pkl"
             whitening_path = condition_dir / "embedding_transform_whitening_matrix.pkl"
+            projection_path = condition_dir / "embedding_transform_projection.pkl"
             if transform == "none":
                 required: tuple[Path, ...] = ()
             elif transform == "mean_center":
                 required = (mean_path,)
             elif transform == "whitening":
                 required = (mean_path, whitening_path)
+            elif transform == "pca":
+                required = (mean_path, projection_path)
             else:
                 required = ()
                 inconsistencies.append(
@@ -165,7 +168,7 @@ def audit_model_artifacts(*, model: str, condition_dir: Path) -> ArtifactAuditRe
                     found.append(path)
                 else:
                     missing.append((path.name,))
-            for path in (mean_path, whitening_path):
+            for path in (mean_path, whitening_path, projection_path):
                 if path not in required and path.exists():
                     inconsistencies.append(
                         f"transform artifact {path.name} exists but "

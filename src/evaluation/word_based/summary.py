@@ -42,6 +42,7 @@ from src.evaluation.word_based.model_inputs import (
     EMBEDDING_VARIANT_MODELS,
     MODEL_CHOICES,
 )
+from src.evaluation.word_based.reporting import vocabulary_filters_label
 
 DEFAULT_COHERENCE_ROOT = DEFAULT_OUT_ROOT
 DEFAULT_GROUP_BY = (
@@ -386,9 +387,14 @@ def _vocabulary_arm(coherence: dict[str, Any]) -> str:
     minimum = int(coherence.get("reference_min_df", 0) or 0)
     ratio_value = coherence.get("reference_max_df_ratio", 1.0)
     ratio = 1.0 if ratio_value in (None, "") else float(ratio_value)
-    if minimum <= 0 and ratio >= 1.0:
-        return "full"
-    return f"refdf{minimum}-{int(round(ratio * 100))}"
+    parts: list[str] = []
+    if minimum > 0 or ratio < 1.0:
+        parts.append(f"refdf{minimum}-{int(round(ratio * 100))}")
+    filters = coherence.get("vocabulary_filters")
+    if isinstance(filters, Mapping) and filters:
+        # Same label as the condition id (word_based.reporting).
+        parts.append(vocabulary_filters_label(filters))
+    return "_".join(parts) if parts else "full"
 
 
 def build_summary_row(source: SummarySource) -> dict[str, Any]:
@@ -828,9 +834,16 @@ def select_rows(
     covariance_type: str | None = None,
     vmf_variant: str | None = None,
     coherence_reference_num_docs: int | None = None,
+    vocabulary_arm: str | None = None,
     warnings: list[str] | None = None,
 ) -> list[Mapping[str, Any]]:
-    """Keep the runs of one condition; sweep variants are separate conditions."""
+    """Keep the runs of one condition; sweep variants are separate conditions.
+
+    ``vocabulary_arm`` selects the evaluation-vocabulary arm (None = ``full``,
+    the historical vocabulary), so one summary never mixes two vocabularies.
+    """
+    wanted_arm = vocabulary_arm or "full"
+    dropped_arm: set[str] = set()
     warn = warnings if warnings is not None else []
     dataset_filter = {str(name) for name in datasets} if datasets else None
     wanted_prior = DEFAULT_PRIOR_SCALE if prior_scale is None else float(prior_scale)
@@ -872,6 +885,10 @@ def select_rows(
             if not vmf_variant_matches(recorded_vmf, wanted_vmf_variant):
                 dropped_vmf.add(str(recorded_vmf or "default"))
                 continue
+        recorded_arm = str(row.get("vocabulary_arm") or "full")
+        if recorded_arm != wanted_arm:
+            dropped_arm.add(recorded_arm)
+            continue
         if word2vec is not None and str(row.get("word2vec", "")) not in {"", word2vec}:
             continue
         if coherence_reference_num_docs is not None:
@@ -892,6 +909,11 @@ def select_rows(
             "excluded sentence Gaussian LDA runs of other covariance types "
             f"({sorted(dropped_covariance)}); summarizing covariance_type="
             f"{wanted_covariance} (unrecorded values count as full)"
+        )
+    if dropped_arm:
+        warn.append(
+            "excluded runs of other evaluation vocabularies "
+            f"({sorted(dropped_arm)}); summarizing vocabulary_arm={wanted_arm}"
         )
     if dropped_vmf:
         warn.append(
@@ -1552,6 +1574,7 @@ def run_word_based_summary(
     covariance_type: str | None = None,
     vmf_variant: str | None = None,
     coherence_reference_num_docs: int | None = None,
+    vocabulary_arm: str | None = None,
     write_flat_summary: bool = True,
 ) -> Path:
     """Summarize the recorded coherence/diversity runs into ``summary_root``.
@@ -1559,7 +1582,11 @@ def run_word_based_summary(
     ``vmf_variant`` selects the vMF hyperparameter-sweep runs of that label (None = the
     default runs); its sidecars are written beside the default ones with the label as a
     stem suffix, and the flat ``summary.csv`` is left to the default summary.
+    ``vocabulary_arm`` does the same for an evaluation-vocabulary arm (None =
+    the historical ``full`` vocabulary).
     """
+    if vocabulary_arm == "full":
+        vocabulary_arm = None
     vmf_variant = normalize_vmf_parameter_variant(vmf_variant)
     coherence_root = Path(coherence_root)
     summary_root = Path(summary_root) if summary_root else coherence_root / "summaries"
@@ -1582,6 +1609,7 @@ def run_word_based_summary(
         covariance_type=covariance_type,
         vmf_variant=vmf_variant,
         coherence_reference_num_docs=coherence_reference_num_docs,
+        vocabulary_arm=vocabulary_arm,
         warnings=warnings,
     )
     if not selected:
@@ -1617,7 +1645,9 @@ def run_word_based_summary(
             summary_root=summary_root,
             metrics=selected_metrics,
             table_digits=table_digits,
-            stem_suffix=vmf_variant or "",
+            stem_suffix="_".join(
+                part for part in (vmf_variant, vocabulary_arm) if part
+            ),
         )
         all_tables.extend(tables)
         coverage_index.extend(coverage)
@@ -1636,7 +1666,7 @@ def run_word_based_summary(
         path=summary_root / "run_coverage_incomplete.csv",
     )
 
-    if write_flat_summary and vmf_variant is None:
+    if write_flat_summary and vmf_variant is None and vocabulary_arm is None:
         rank_metric = choose_default_rank_metric(rows)
         ranked = sort_rows(
             add_rank_columns(rows, rank_metric=rank_metric, group_by=DEFAULT_GROUP_BY)

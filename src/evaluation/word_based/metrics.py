@@ -307,6 +307,7 @@ def _build_output_condition_id(
     dict_no_above: float | None = None,
     reference_min_df: int = 0,
     reference_max_df_ratio: float = 1.0,
+    vocabulary_filters: Mapping[str, object] | None = None,
 ) -> tuple[str, str]:
     return reporting_module.build_output_condition_id(
         model=model,
@@ -344,6 +345,7 @@ def _build_output_condition_id(
         dict_no_above=dict_no_above,
         reference_min_df=reference_min_df,
         reference_max_df_ratio=reference_max_df_ratio,
+        vocabulary_filters=vocabulary_filters,
     )
 
 
@@ -534,6 +536,9 @@ def build_corpus_bundle(
     reference_num_docs: int | None = None,
     reference_min_df: int = 0,
     reference_max_df_ratio: float = 1.0,
+    dict_min_group_df: int = 0,
+    dict_group_column: str | None = None,
+    dict_noun_only: bool = False,
 ) -> tuple[list[list[str]], Dictionary, list[list[tuple[int, int]]]]:
     return corpus_bundle_module.build_corpus_bundle(
         dataset=dataset,
@@ -558,6 +563,9 @@ def build_corpus_bundle(
         reference_num_docs=reference_num_docs,
         reference_min_df=reference_min_df,
         reference_max_df_ratio=reference_max_df_ratio,
+        dict_min_group_df=dict_min_group_df,
+        dict_group_column=dict_group_column,
+        dict_noun_only=dict_noun_only,
     )
 
 
@@ -723,6 +731,48 @@ def _reference_band_kwargs(args: argparse.Namespace) -> dict[str, object]:
         "reference_min_df": _reference_min_df(args),
         "reference_max_df_ratio": _reference_max_df_ratio(args),
     }
+
+
+def _dict_min_group_df(args: argparse.Namespace) -> int:
+    return int(getattr(args, "dict_min_group_df", 0) or 0)
+
+
+def _vocabulary_filter_kwargs(args: argparse.Namespace) -> dict[str, object]:
+    """Opt-in V_eval filters (group-count floor, content nouns); {} when off."""
+
+    group_df = _dict_min_group_df(args)
+    noun_only = bool(getattr(args, "dict_noun_only", False))
+    if group_df <= 0 and not noun_only:
+        return {}
+    column = getattr(args, "dict_group_column", None)
+    if group_df > 0 and not column:
+        raise ValueError("--dict-group-column is required with --dict-min-group-df")
+    return {
+        "dict_min_group_df": group_df,
+        "dict_group_column": str(column) if group_df > 0 else None,
+        "dict_noun_only": noun_only,
+    }
+
+
+def _vocabulary_filter_settings(
+    args: argparse.Namespace,
+) -> dict[str, object] | None:
+    """The word filters of V_eval that enter the condition id, or None if none.
+
+    The exclusion flags were never part of the condition id; they enter it here
+    only when one is on, so runs without any filter keep their historical ids.
+    """
+
+    settings: dict[str, object] = {}
+    for flag in (
+        "dict_exclude_single_alpha",
+        "dict_exclude_with_digit",
+        "dict_exclude_hiragana_only",
+    ):
+        if bool(getattr(args, flag, False)):
+            settings[flag] = True
+    settings.update(_vocabulary_filter_kwargs(args))
+    return settings or None
 
 
 def _restricts_evaluation_vocabulary(args: argparse.Namespace) -> bool:
@@ -1226,6 +1276,11 @@ def _single_coherence_meta(
         "dict_exclude_hiragana_only": bool(args.dict_exclude_hiragana_only),
         "reference_min_df": _reference_min_df(args),
         "reference_max_df_ratio": _reference_max_df_ratio(args),
+        **(
+            {"vocabulary_filters": _vocabulary_filter_settings(args)}
+            if _vocabulary_filter_settings(args) is not None
+            else {}
+        ),
         "language": args.language,
         "delimiter": args.delimiter,
         "ja_replace_num": bool(args.ja_replace_num),
@@ -1454,6 +1509,7 @@ def _expected_output_condition_id(
         dict_no_above=float(args.dict_no_above),
         reference_min_df=_reference_min_df(args),
         reference_max_df_ratio=_reference_max_df_ratio(args),
+        vocabulary_filters=_vocabulary_filter_settings(args),
     )
 
 
@@ -1826,6 +1882,9 @@ def _get_corpus_bundle_cached(
     reference_num_docs: int | None = None,
     reference_min_df: int = 0,
     reference_max_df_ratio: float = 1.0,
+    dict_min_group_df: int = 0,
+    dict_group_column: str | None = None,
+    dict_noun_only: bool = False,
 ) -> tuple[list[list[str]], Dictionary, list[list[tuple[int, int]]]]:
     exclude_key = tuple(sorted(exclude_labels)) if exclude_labels else None
     cache_key = (
@@ -1850,6 +1909,9 @@ def _get_corpus_bundle_cached(
         target_column,
         int(reference_min_df),
         float(reference_max_df_ratio),
+        int(dict_min_group_df),
+        dict_group_column,
+        bool(dict_noun_only),
     )
     if cache_key in cache:
         return cache[cache_key]
@@ -1876,6 +1938,9 @@ def _get_corpus_bundle_cached(
         reference_num_docs=reference_num_docs,
         reference_min_df=reference_min_df,
         reference_max_df_ratio=reference_max_df_ratio,
+        dict_min_group_df=dict_min_group_df,
+        dict_group_column=dict_group_column,
+        dict_noun_only=dict_noun_only,
     )
     cache[cache_key] = bundle
     return bundle
@@ -2300,6 +2365,7 @@ def _write_word_based_group_outputs(
         dict_no_above=float(args.dict_no_above),
         reference_min_df=_reference_min_df(args),
         reference_max_df_ratio=_reference_max_df_ratio(args),
+        vocabulary_filters=_vocabulary_filter_settings(args),
     )
     display_key = condition_id
     started_at = datetime.now(UTC).isoformat()
@@ -2741,6 +2807,7 @@ def _collect_pending_word_based_group(
             split_csvs=split_csvs,
             target_column=resolved_target_column,
             **_reference_band_kwargs(local_args),
+            **_vocabulary_filter_kwargs(local_args),
         )
         ordered_vocabulary = [
             str(topic_word_dictionary[index])
@@ -3679,6 +3746,7 @@ def run_topic_coherence_analysis_from_args(args: argparse.Namespace) -> Path:
                         split_csvs=split_csvs,
                         target_column=resolved_target_column,
                         **_reference_band_kwargs(args),
+                        **_vocabulary_filter_kwargs(args),
                     )
                     logger.info(
                         "wb %s corpus done data_run=%s model=%s category=%s "
@@ -4198,6 +4266,7 @@ def run_topic_coherence_analysis_from_args(args: argparse.Namespace) -> Path:
                     dict_no_above=float(args.dict_no_above),
                     reference_min_df=_reference_min_df(args),
                     reference_max_df_ratio=_reference_max_df_ratio(args),
+                    vocabulary_filters=_vocabulary_filter_settings(args),
                 )
                 display_key = condition_id
                 started_at = datetime.now(UTC).isoformat()
@@ -4651,6 +4720,9 @@ def run_topic_coherence_analysis(
     dict_exclude_hiragana_only: bool = False,
     reference_min_df: int = 0,
     reference_max_df_ratio: float = 1.0,
+    dict_min_group_df: int = 0,
+    dict_group_column: str | None = None,
+    dict_noun_only: bool = False,
     posterior_num_chains: int = 1,
     posterior_burn_in_sweeps: int = 20,
     posterior_retained_samples: int = 20,
@@ -4727,6 +4799,9 @@ def run_topic_coherence_analysis(
         dict_exclude_hiragana_only=bool(dict_exclude_hiragana_only),
         reference_min_df=int(reference_min_df),
         reference_max_df_ratio=float(reference_max_df_ratio),
+        dict_min_group_df=int(dict_min_group_df),
+        dict_group_column=dict_group_column,
+        dict_noun_only=bool(dict_noun_only),
         posterior_num_chains=int(posterior_num_chains),
         posterior_burn_in_sweeps=int(posterior_burn_in_sweeps),
         posterior_retained_samples=int(posterior_retained_samples),

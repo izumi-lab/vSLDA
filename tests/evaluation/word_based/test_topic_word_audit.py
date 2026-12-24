@@ -179,3 +179,25 @@ def test_vocabulary_fingerprint_depends_on_fixed_order() -> None:
     assert evaluation_vocabulary_fingerprint(["a", "b"]) != (
         evaluation_vocabulary_fingerprint(["b", "a"])
     )
+
+
+def test_vmf_pca_audit_requires_mean_and_projection(tmp_path: Path) -> None:
+    condition_dir = _write_vmf_condition(tmp_path, "pca")
+    save_pickle([0.0], condition_dir / "embedding_transform_mean.pkl")
+    result = audit_model_artifacts(model="vmf", condition_dir=condition_dir)
+    assert not result.ok
+    assert ("embedding_transform_projection.pkl",) in result.missing_groups
+    save_pickle([[0.0]], condition_dir / "embedding_transform_projection.pkl")
+    result = audit_model_artifacts(model="vmf", condition_dir=condition_dir)
+    assert result.ok, (result.missing_groups, result.inconsistencies)
+
+
+def test_vmf_mean_center_audit_flags_a_stray_projection(tmp_path: Path) -> None:
+    condition_dir = _write_vmf_condition(tmp_path, "mean_center")
+    save_pickle([0.0], condition_dir / "embedding_transform_mean.pkl")
+    save_pickle([[0.0]], condition_dir / "embedding_transform_projection.pkl")
+    result = audit_model_artifacts(model="vmf", condition_dir=condition_dir)
+    assert not result.ok
+    assert any(
+        "embedding_transform_projection.pkl" in item for item in result.inconsistencies
+    )

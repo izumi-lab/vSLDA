@@ -1,10 +1,11 @@
 """Fold-in artifacts of a vMF-family run: file names, theta, fingerprints, I/O.
 
-Two models share the collapsed fold-in estimator: vMF Sentence LDA (sentence
-units, artifacts flat in the run directory) and MvTM / vLDA (word-token units,
-artifacts under the baseline layout ``params/<category>_...`` for the training
-split and ``infer/<category>_...`` for the held-out split). :class:`FoldInLayout`
-names the files of either model; the pointer artifact keys are shared.
+Several models share the collapsed fold-in estimator: vMF Sentence LDA (sentence
+units, artifacts flat in the run directory), SentenceLDA (sentence units) and
+MvTM / vLDA and gensim LDA (word-token units), the last three under the
+baseline layout ``params/<category>_...`` for the training split and
+``infer/<category>_...`` for the held-out split. :class:`FoldInLayout` names the
+files of each model; the pointer artifact keys are shared.
 
 Kept free of the evaluation runtime (encoders, gensim) so that the training
 runners (:mod:`src.models.registry`, :mod:`src.baselines.models.mvtm`) can write
@@ -35,7 +36,14 @@ from src.evaluation.word_based.topic_assignment import (
 
 AssignmentUnitType = Literal["sentence", "token"]
 ASSIGNMENT_UNIT_TYPES: tuple[str, ...] = ("sentence", "token")
-FOLDIN_MODELS: tuple[str, ...] = ("vmf_sentence_lda", "mvtm")
+# Models whose likelihoods the collapsed fold-in estimator accepts. The run-directory
+# command (``vmf-foldin-theta``) serves all of them; an estimator outside this package
+# can reuse them without writing into a run directory. ``bleilda`` is gensim LDA (token
+# units over its frozen topic-word distributions), added on 2026-11-08 so that every
+# generative model has the same document-topic estimator.
+FOLDIN_MODELS: tuple[str, ...] = ("vmf_sentence_lda", "mvtm", "sentlda", "bleilda")
+# The models that keep their fold-in files in the baseline layout (params/ and infer/).
+BASELINE_LAYOUT_MODELS: tuple[str, ...] = ("mvtm", "sentlda", "bleilda")
 # Documents per call of the collapsed sampler when the likelihoods are given as a
 # type table (MvTM): the sampler materializes every ``(N_d, K)`` block of a call,
 # which for a whole-corpus run at large K would be several gigabytes at once.
@@ -52,6 +60,11 @@ META_FILENAME = "foldin_meta.json"
 META_SCHEMA = "vmf_foldin_theta"
 META_SCHEMA_VERSION = 1
 SPLITS: tuple[str, ...] = ("train", "test")
+# The pseudo-split of a corpus that is not one of the run's own: accepted by the
+# estimator (:func:`compute_foldin_from_likelihoods`) and rejected by every writer
+# of run-directory artifacts, so an external fold-in can never be mistaken for
+# the run's train or test θ.
+EXTERNAL_SPLIT = "external"
 POINTER_ARTIFACT_KEYS: dict[str, str] = {
     "train": "train_doc_topic_foldin",
     "test": "test_doc_topic_foldin",
@@ -66,10 +79,12 @@ SENTENCE_POINTER_ARTIFACT_KEYS: dict[str, str] = {
 }
 
 
-def _validate_split(split: str) -> str:
-    if split not in SPLITS:
-        raise ValueError(f"Unsupported split: {split}")
-    return split
+def _validate_split(split: str, *, allow_external: bool = False) -> str:
+    """``split`` when it is ``train``/``test`` (or ``external`` if allowed)."""
+
+    if split in SPLITS or (allow_external and split == EXTERNAL_SPLIT):
+        return split
+    raise ValueError(f"Unsupported split: {split}")
 
 
 def _validate_unit_type(value: str) -> str:
@@ -89,6 +104,7 @@ class FoldInLayout:
     to ``params/<category>_doc_topic_foldin*.pkl`` and the held-out split to
     ``infer/<category>_doc_topic_foldin*.pkl`` (next to ``<category>.pkl``, the
     argmax counts; the entropy task already looks for these names).
+    ``sentlda`` and ``bleilda`` share the baseline layout.
     ``foldin_meta.json`` always sits in the run directory.
     """
 
@@ -104,11 +120,11 @@ class FoldInLayout:
     def for_model(cls, model: str, *, category: str | None = None) -> "FoldInLayout":
         if model == "vmf_sentence_lda":
             return cls()
-        if model == "mvtm":
+        if model in BASELINE_LAYOUT_MODELS:
             if not category:
-                raise ValueError("the mvtm fold-in layout needs the run's category")
+                raise ValueError(f"the {model} fold-in layout needs the run's category")
             return cls(
-                model="mvtm",
+                model=model,
                 train_dir="params",
                 test_dir="infer",
                 prefix=f"{category}_",
@@ -416,11 +432,12 @@ def compute_foldin_from_likelihoods(
     artifacts are written from.
 
     Shared by the post-hoc command (:mod:`.theta`, likelihoods from the frozen
-    parameters on disk) and the training runner (likelihoods from the trainer).
+    parameters on disk), the training runner (likelihoods from the trainer) and
+    an external-corpus estimator outside this package (``split=EXTERNAL_SPLIT``).
     Token-unit models use :func:`compute_foldin_from_type_table`.
     """
 
-    split = _validate_split(split)
+    split = _validate_split(split, allow_external=True)
     config = config or CollapsedFoldInConfig()
     config.validate()
     timings: dict[str, float] = dict(timing or {})
@@ -496,9 +513,11 @@ def compute_foldin_from_type_table(
     word types and ``type_ids_by_doc[d]`` the (in-vocabulary) tokens of document
     ``d`` as row indices; the sampler runs ``chunk_docs`` documents at a time
     (:func:`run_collapsed_fold_in_chunked`) and only the expected counts are kept.
+    ``split`` may be ``external`` (a corpus that is not one of the run's own), which
+    every run-directory writer rejects.
     """
 
-    split = _validate_split(split)
+    split = _validate_split(split, allow_external=True)
     config = config or CollapsedFoldInConfig()
     config.validate()
     unit_type = _validate_unit_type(assignment_unit_type)
@@ -738,8 +757,10 @@ def write_foldin_artifacts(
 
 __all__ = [
     "ASSIGNMENT_UNIT_TYPES",
+    "BASELINE_LAYOUT_MODELS",
     "DEFAULT_CHUNK_DOCS",
     "DEFAULT_LAYOUT",
+    "EXTERNAL_SPLIT",
     "FOLDIN_MODELS",
     "FoldInLayout",
     "compute_foldin_from_type_table",

@@ -1488,3 +1488,33 @@ def test_run_topic_coherence_analysis_custom_out_root_keeps_direct_layout(
     assert (metrics_path.parent / "metadata.json").exists()
     assert not (tmp_path / "archive").exists()
     assert not (tmp_path / "latest").exists()
+
+
+def test_vocabulary_filters_none_keeps_condition_ids_unchanged() -> None:
+    common = _condition_id_common()
+
+    assert build_output_condition_id(**common) == build_output_condition_id(
+        **common, vocabulary_filters=None
+    )
+    assert build_output_condition_id(**common) == build_output_condition_id(
+        **common, vocabulary_filters={}
+    )
+
+
+def test_vocabulary_filters_separate_the_filtered_arm() -> None:
+    common = _condition_id_common()
+    historical = build_output_condition_id(**common)
+    filters = {
+        "dict_exclude_single_alpha": True,
+        "dict_min_group_df": 10,
+        "dict_group_column": "author_id",
+        "dict_noun_only": True,
+    }
+    filtered = build_output_condition_id(**common, vocabulary_filters=filters)
+    other_floor = build_output_condition_id(
+        **common, vocabulary_filters={**filters, "dict_min_group_df": 5}
+    )
+
+    assert "__vocab-a1-noun-g10__" in filtered[0]
+    assert filtered[1] != historical[1]
+    assert other_floor[1] != filtered[1]

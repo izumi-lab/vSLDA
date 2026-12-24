@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +56,63 @@ def _load_ctm_dependencies() -> tuple[Any, Any]:
     if TopicModelDataPreparation is None:
         TopicModelDataPreparation = _TopicModelDataPreparation
     return CombinedTM, TopicModelDataPreparation
+
+
+class _TokenListAnalyzer:
+    """CountVectorizer analyzer over the preprocessed token lists.
+
+    Module-level (not a closure) so that the fitted ``tp.pkl`` stays picklable.
+    """
+
+    def __init__(self, exclude_tokens: Sequence[str] = ()) -> None:
+        self.exclude_tokens = frozenset(exclude_tokens)
+
+    def __call__(self, tokens: Sequence[str]) -> list[str]:
+        return [token for token in tokens if token not in self.exclude_tokens]
+
+
+def _build_token_vectorizer(params: CtmParams) -> Any:
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    return CountVectorizer(
+        analyzer=_TokenListAnalyzer(params.bow_exclude_tokens),
+        lowercase=False,
+        min_df=params.bow_min_df,
+        max_df=params.bow_max_df,
+        max_features=params.bow_max_features,
+    )
+
+
+def _bow_inputs(docs: Sequence[PreprocessedDocument], params: CtmParams) -> list:
+    """Return what the vectorizer reads: token lists or the library's text."""
+    if params.bow_vocabulary == "tokens":
+        return [list(doc.document_tokens) for doc in docs]
+    return [doc.lexical_text for doc in docs]
+
+
+def _fit_token_bow(
+    tp: Any,
+    *,
+    bow_docs: Sequence[Sequence[str]],
+    contextual_embeddings: np.ndarray,
+    params: CtmParams,
+) -> Any:
+    """Fit our own vectorizer on the token lists and build the training set.
+
+    The library's ``fit`` always uses ``CountVectorizer()`` (lowercasing, words of
+    two or more characters, no document-frequency pruning); here the vocabulary is
+    the one of the corpus tokens with the configured filters. ``tp.vectorizer``,
+    ``tp.vocab`` and ``tp.id2token`` are set as ``fit`` would, so ``transform`` and
+    the saved ``tp.pkl`` behave the same way afterwards.
+    """
+    if len(bow_docs) != len(contextual_embeddings):
+        raise ValueError("CTM token BoW and contextual embeddings differ in length.")
+    vectorizer = _build_token_vectorizer(params)
+    bow = vectorizer.fit_transform(bow_docs)
+    tp.vectorizer = vectorizer
+    tp.vocab = vectorizer.get_feature_names_out()
+    tp.id2token = {index: token for index, token in enumerate(tp.vocab)}
+    return tp.load(contextual_embeddings, bow, tp.id2token)
 
 
 @dataclass(frozen=True)
@@ -150,6 +209,62 @@ def _build_contextual_encoder(
     )
 
 
+CTM_EMBEDDING_CACHE_ENV = "SST_CTM_EMBEDDING_CACHE_DIR"
+
+
+def _encode_contextual(
+    encoder: SentenceEncoder,
+    usable_docs: Sequence[PreprocessedDocument],
+    texts: Sequence[str],
+    params: CtmParams,
+) -> np.ndarray:
+    """Contextual document embeddings, read from / written to a disk cache when
+    ``SST_CTM_EMBEDDING_CACHE_DIR`` is set (they do not depend on K or the seed).
+
+    Without the variable nothing is cached. The key covers the encoder settings and
+    every text, so a different corpus, prefix or truncation gets its own file.
+    """
+
+    if getattr(encoder, "accepts_tokenized", False):
+        return encode_documents(encoder, usable_docs)
+    cache_dir = os.environ.get(CTM_EMBEDDING_CACHE_ENV, "").strip()
+    if not cache_dir:
+        return encoder.encode(list(texts))
+    digest = hashlib.sha1()
+    digest.update(
+        json.dumps(
+            {
+                "model": params.contextual_model_name,
+                "prefix": params.contextual_encode_prefix,
+                "backend": params.encoder_backend,
+                "pooling": params.pooling,
+                "encode_prompt": params.encode_prompt,
+                "encode_prompt_name": params.encode_prompt_name,
+                "model_kwargs": params.model_kwargs,
+                "tokenizer_kwargs": params.tokenizer_kwargs,
+                "normalize_embeddings": params.normalize_embeddings,
+                "truncate_dim": params.truncate_dim,
+            },
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
+    )
+    for text in texts:
+        digest.update(b"\0")
+        digest.update(str(text).encode("utf-8"))
+    path = Path(cache_dir) / f"ctm_{digest.hexdigest()[:24]}.npy"
+    if path.exists():
+        cached = np.load(path)
+        if cached.shape[0] == len(texts):
+            return cached
+    embeddings = np.asarray(encoder.encode(list(texts)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.stem}.{os.getpid()}.tmp.npy")
+    np.save(tmp, embeddings)
+    tmp.replace(path)
+    return embeddings
+
+
 def train_ctm(
     *,
     train_csvs: Sequence[str],
@@ -203,7 +318,7 @@ def train_ctm(
         selected_count=len(train_selection.documents),
         model_input_count=len(usable_docs),
     )
-    preproc_docs = [doc.lexical_text for doc in usable_docs]
+    preproc_docs = _bow_inputs(usable_docs, params)
     unpreproc_docs = _apply_contextual_prefix(
         [doc.contextual_text for doc in usable_docs],
         params.contextual_encode_prefix,
@@ -216,20 +331,29 @@ def train_ctm(
             encoder_device=encoder_device,
         )
         fit_encoder_on_documents(encoder, usable_docs)
-        if getattr(encoder, "accepts_tokenized", False):
-            custom_embeddings = encode_documents(encoder, usable_docs)
-        else:
-            custom_embeddings = encoder.encode(unpreproc_docs)
+        custom_embeddings = _encode_contextual(
+            encoder, usable_docs, unpreproc_docs, params
+        )
         tp = topic_preparation_cls(params.contextual_model_name)
     else:
         tp = topic_preparation_cls(params.contextual_model_name)
-    fit_kwargs = {
-        "text_for_contextual": unpreproc_docs,
-        "text_for_bow": preproc_docs,
-    }
-    if custom_embeddings is not None:
-        fit_kwargs["custom_embeddings"] = custom_embeddings
-    training_dataset = tp.fit(**fit_kwargs)
+    if params.bow_vocabulary == "tokens":
+        if custom_embeddings is None:
+            raise ValueError("CTM token BoW requires custom contextual embeddings.")
+        training_dataset = _fit_token_bow(
+            tp,
+            bow_docs=preproc_docs,
+            contextual_embeddings=custom_embeddings,
+            params=params,
+        )
+    else:
+        fit_kwargs = {
+            "text_for_contextual": unpreproc_docs,
+            "text_for_bow": preproc_docs,
+        }
+        if custom_embeddings is not None:
+            fit_kwargs["custom_embeddings"] = custom_embeddings
+        training_dataset = tp.fit(**fit_kwargs)
 
     batch_size = max(1, min(params.batch_size_cap, len(preproc_docs)))
     ctm = ctm_cls(
@@ -307,7 +431,7 @@ def infer_ctm(
         selected_count=len(test_selection.documents),
         model_input_count=len(usable_docs),
     )
-    preproc_docs = [doc.lexical_text for doc in usable_docs]
+    preproc_docs = _bow_inputs(usable_docs, params)
     unpreproc_docs = _apply_contextual_prefix(
         [doc.contextual_text for doc in usable_docs],
         params.contextual_encode_prefix,
@@ -316,10 +440,9 @@ def infer_ctm(
     if params.use_custom_embeddings:
         if train_result.encoder is None:
             raise ValueError("CTM custom embeddings requested but encoder is missing.")
-        if getattr(train_result.encoder, "accepts_tokenized", False):
-            custom_embeddings = encode_documents(train_result.encoder, usable_docs)
-        else:
-            custom_embeddings = train_result.encoder.encode(unpreproc_docs)
+        custom_embeddings = _encode_contextual(
+            train_result.encoder, usable_docs, unpreproc_docs, params
+        )
     transform_kwargs = {
         "text_for_contextual": unpreproc_docs,
         "text_for_bow": preproc_docs,

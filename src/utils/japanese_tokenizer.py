@@ -204,6 +204,42 @@ def _select_base_form(surface: str, features: Sequence[str]) -> str:
     return surface
 
 
+# Noun subcategories (IPADIC field 1) that carry no topic on their own.
+_NON_CONTENT_NOUN_SUBTYPES = frozenset({"非自立", "代名詞", "数", "接尾"})
+
+
+def is_japanese_content_noun(
+    word: str,
+    *,
+    dicdir: str | None = None,
+    require_unidic: bool = True,
+) -> bool:
+    """Whether a vocabulary word is a content noun.
+
+    The word (a base form from ``tokenize_japanese_text``) is re-tagged on its
+    own. A single morpheme must be a noun outside the non-content subtypes
+    (非自立, 代名詞, 数, 接尾); a word the dictionary splits into several
+    morphemes counts as a noun when its last morpheme is one (compound nouns).
+    """
+
+    tagger = _create_mecab_tagger(dicdir, require_unidic)
+    morphemes: list[list[str]] = []
+    node = tagger.parseToNode(word)
+    while node is not None:
+        if node.surface:
+            morphemes.append((node.feature or "").split(","))
+        node = node.next
+    if not morphemes:
+        return False
+    if len(morphemes) == 1:
+        features = morphemes[0]
+        return (
+            _feature_at(features, 0) == "名詞"
+            and _feature_at(features, 1) not in _NON_CONTENT_NOUN_SUBTYPES
+        )
+    return _feature_at(morphemes[-1], 0) == "名詞"
+
+
 def tokenize_japanese_text(
     text: str,
     *,
