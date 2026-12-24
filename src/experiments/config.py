@@ -9,6 +9,8 @@ from src.core.vmf_variant import (
     VMF_HYPERPARAMETER_KEYS,
 )
 from src.data.catalog import resolve_category_targets
+from src.utils.encoder_profiles import ENCODER_PRESET_FIELDS
+from src.utils.encoder_profiles import encoder_preset as resolve_encoder_preset
 
 from .config_loader import load_config_yaml_resolved
 from .config_parsers import (
@@ -60,6 +62,7 @@ def apply_encoder_overrides(
     encoder_model: str | None = None,
     strip_terminal_normalize: bool | None = None,
     encoder_device: str | None = None,
+    encoder_preset: str | None = None,
 ) -> dict:
     """Override the encoder block from the command line.
 
@@ -67,15 +70,27 @@ def apply_encoder_overrides(
     to cuda when available, else cpu). It is not part of the condition fingerprint, so the same
     condition trains identically on a GPU host and on a CPU-only one; only the run's recorded
     ``encoder_config`` differs.
+
+    ``encoder_preset`` names an entry of ``src.utils.encoder_profiles.ENCODER_PRESETS``: it
+    replaces the identity fields of the block (model, prefix / prompt, model kwargs, truncation;
+    fields the preset does not set are dropped) and keeps the rest of the block as configured.
+    It cannot be combined with ``encoder_model``.
     """
     if (
         encoder_model is None
         and strip_terminal_normalize is None
         and encoder_device is None
+        and encoder_preset is None
     ):
         return raw_cfg
+    if encoder_preset is not None and encoder_model is not None:
+        raise ValueError("Use either --encoder-preset or --encoder-model, not both.")
     cfg = dict(raw_cfg)
     encoder_cfg = dict(cfg.get("encoder", {}))
+    if encoder_preset is not None:
+        for field in ENCODER_PRESET_FIELDS:
+            encoder_cfg.pop(field, None)
+        encoder_cfg.update(resolve_encoder_preset(encoder_preset))
     if encoder_model is not None:
         encoder_cfg["model_name"] = encoder_model
     if strip_terminal_normalize is not None:
@@ -247,6 +262,7 @@ def load_config(
     encoder_model: str | None = None,
     strip_terminal_normalize: bool | None = None,
     encoder_device: str | None = None,
+    encoder_preset: str | None = None,
     prior_scale: float | None = None,
     word2vec: str | None = None,
     covariance_type: str | None = None,
@@ -264,6 +280,7 @@ def load_config(
         encoder_model=encoder_model,
         strip_terminal_normalize=strip_terminal_normalize,
         encoder_device=encoder_device,
+        encoder_preset=encoder_preset,
     )
     cfg = apply_gaussian_prior_scale_override(cfg, prior_scale=prior_scale)
     cfg = apply_gaussian_covariance_type_override(cfg, covariance_type=covariance_type)

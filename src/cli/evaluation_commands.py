@@ -649,7 +649,13 @@ def register_evaluation_commands(evaluation_app: typer.Typer) -> None:
             "E[n_dk] in doc_topic_<split>_foldin_counts.pkl (and foldin_meta.json). "
             "--model mvtm does the same for the MvTM (vLDA) runs over word tokens, "
             "writing params/<category>_doc_topic_foldin*.pkl and infer/<category>_"
-            "doc_topic_foldin*.pkl. Classification, entropy and the summaries read "
+            "doc_topic_foldin*.pkl. --model sentlda does it for the SentenceLDA "
+            "runs (sentence units, likelihoods from the frozen topic-word counts) in "
+            "the same layout, so the two sentence-level models share one estimator. "
+            "--model bleilda does it for the gensim LDA runs (word-token units, "
+            "likelihoods from the frozen topic-word distributions of model.gensim) "
+            "in the same layout. "
+            "Classification, entropy and the summaries read "
             "the files through --vmf-assignment / --doc-topic-source."
         ),
     )
@@ -657,13 +663,20 @@ def register_evaluation_commands(evaluation_app: typer.Typer) -> None:
         model: str = typer.Option(
             "vmf_sentence_lda",
             "--model",
-            help="vmf_sentence_lda (default; sentence units) or mvtm (vLDA; word-token units).",
+            help=(
+                "vmf_sentence_lda (default; sentence units), mvtm (vLDA; word-token "
+                "units), sentlda (SentenceLDA; sentence units) or bleilda (gensim LDA; "
+                "word-token units)."
+            ),
         ),
         chunk_docs: int = typer.Option(
             256,
             "--chunk-docs",
             min=1,
-            help="mvtm only: documents per sampler call (bounds memory; part of the fingerprint).",
+            help=(
+                "mvtm and bleilda only: documents per sampler call (bounds memory; "
+                "part of the fingerprint)."
+            ),
         ),
         dataset: list[str] = typer.Option(["20newsgroup", "nyt"], "--dataset"),
         data_run: list[str] = typer.Option(["default"], "--data-run"),
@@ -998,6 +1011,15 @@ def register_evaluation_commands(evaluation_app: typer.Typer) -> None:
         coherence_reference_num_docs: Optional[int] = typer.Option(
             None, "--coherence-reference-num-docs", min=1
         ),
+        vocabulary_arm: Optional[str] = typer.Option(
+            None,
+            "--vocabulary-arm",
+            help=(
+                "Evaluation-vocabulary arm to summarize (e.g. vocab-a1-noun-g10). "
+                "Unset selects the historical vocabulary and leaves every path "
+                "unchanged; an arm writes its sidecars with the label as a suffix."
+            ),
+        ),
     ) -> None:
         from src.evaluation.registry import register_builtin_tasks, run_task
 
@@ -1037,6 +1059,7 @@ def register_evaluation_commands(evaluation_app: typer.Typer) -> None:
             covariance_type=covariance_type,
             vmf_variant=vmf_variant,
             coherence_reference_num_docs=coherence_reference_num_docs,
+            vocabulary_arm=vocabulary_arm,
         )
         typer.echo(str(summary_path))
 
@@ -1493,6 +1516,25 @@ def register_evaluation_commands(evaluation_app: typer.Typer) -> None:
         dict_exclude_single_alpha: bool = typer.Option(False),
         dict_exclude_with_digit: bool = typer.Option(False),
         dict_exclude_hiragana_only: bool = typer.Option(False),
+        dict_min_group_df: int = typer.Option(
+            0,
+            "--dict-min-group-df",
+            help=(
+                "Keep evaluation-dictionary words that occur in documents of at "
+                "least this many distinct --dict-group-column values (e.g. authors). "
+                "0 disables the filter."
+            ),
+        ),
+        dict_group_column: Optional[str] = typer.Option(
+            None,
+            "--dict-group-column",
+            help="Split-CSV column that groups documents for --dict-min-group-df.",
+        ),
+        dict_noun_only: bool = typer.Option(
+            False,
+            "--dict-noun-only",
+            help="Keep content nouns only in the evaluation dictionary (Japanese).",
+        ),
         posterior_num_chains: int = typer.Option(1),
         posterior_burn_in_sweeps: int = typer.Option(20),
         posterior_retained_samples: int = typer.Option(20),
@@ -1580,6 +1622,9 @@ def register_evaluation_commands(evaluation_app: typer.Typer) -> None:
             dict_exclude_single_alpha=dict_exclude_single_alpha,
             dict_exclude_with_digit=dict_exclude_with_digit,
             dict_exclude_hiragana_only=dict_exclude_hiragana_only,
+            dict_min_group_df=dict_min_group_df,
+            dict_group_column=dict_group_column,
+            dict_noun_only=dict_noun_only,
             posterior_num_chains=posterior_num_chains,
             posterior_burn_in_sweeps=posterior_burn_in_sweeps,
             posterior_retained_samples=posterior_retained_samples,

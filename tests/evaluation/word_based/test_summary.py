@@ -491,3 +491,40 @@ def test_arm_comparison_is_empty_without_a_filtered_arm() -> None:
     ]
 
     assert build_arm_comparison(rows) == []
+
+
+def test_select_rows_keeps_one_vocabulary_arm() -> None:
+    rows = [
+        _arm_row(model="vmf", arm="full", score=0.1),
+        _arm_row(model="vmf", arm="vocab-a1-noun-g10", score=0.2),
+    ]
+    warnings: list[str] = []
+
+    default = select_rows(rows, warnings=warnings)
+    filtered = select_rows(rows, vocabulary_arm="vocab-a1-noun-g10")
+
+    assert [row["vocabulary_arm"] for row in default] == ["full"]
+    assert any("vocab-a1-noun-g10" in message for message in warnings)
+    assert [row["vocabulary_arm"] for row in filtered] == ["vocab-a1-noun-g10"]
+
+
+def test_vocabulary_arm_label_reads_the_recorded_filters() -> None:
+    from src.evaluation.word_based.summary import _vocabulary_arm
+
+    assert _vocabulary_arm({}) == "full"
+    assert (
+        _vocabulary_arm(
+            {
+                "vocabulary_filters": {
+                    "dict_exclude_single_alpha": True,
+                    "dict_noun_only": True,
+                    "dict_min_group_df": 10,
+                    "dict_group_column": "author_id",
+                }
+            }
+        )
+        == "vocab-a1-noun-g10"
+    )
+    assert _vocabulary_arm({"reference_min_df": 50, "reference_max_df_ratio": 0.3}) == (
+        "refdf50-30"
+    )

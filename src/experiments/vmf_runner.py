@@ -85,6 +85,7 @@ class VmfRunOptions:
     encoder_strip_terminal_normalize: bool
     encoder_pre_normalize_transform: str
     encoder_whitening_eps: float
+    encoder_pca_components: int | None
     output_dir: Path
     logger: object
     delimiter: str | None
@@ -215,6 +216,12 @@ def build_vmf_condition_payload(
         )
     if kappa_solver != "banerjee":
         estimation_payload["kappa_solver"] = kappa_solver
+    # The PCA dimension enters the fingerprint only under the "pca" transform (added
+    # 2026-10-30), so every run of the other transforms keeps its historical condition id.
+    if str(cfg.encoder.pre_normalize_transform) == "pca":
+        estimation_payload["embedding_pca_components"] = int(
+            _encoder_attr(cfg.encoder, "pca_components")
+        )
     return {
         **variant_payload,
         **estimation_payload,
@@ -296,6 +303,11 @@ def _encoder_config_payload(job: CategoryJob) -> dict[str, object]:
             encoder, "pre_normalize_transform", "none"
         ),
         "whitening_eps": _encoder_attr(encoder, "whitening_eps", 1e-5),
+        **(
+            {}
+            if _encoder_attr(encoder, "pca_components") is None
+            else {"pca_components": int(_encoder_attr(encoder, "pca_components"))}
+        ),
     }
 
 
@@ -356,6 +368,7 @@ def build_vmf_run_options(
         ),
         encoder_pre_normalize_transform=cfg.encoder.pre_normalize_transform,
         encoder_whitening_eps=cfg.encoder.whitening_eps,
+        encoder_pca_components=_encoder_attr(cfg.encoder, "pca_components"),
         output_dir=vmf_out_dir,
         logger=logger,
         delimiter=cfg.preprocess.delimiter,

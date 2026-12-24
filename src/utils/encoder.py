@@ -345,7 +345,12 @@ class SentenceEncoder:
     def embedding_dimension(self) -> int:
         """Return the dimensionality of sentence embeddings."""
         if self._backend == "sentence_transformers":
-            return self._model.get_sentence_embedding_dimension()
+            # encode() passes truncate_dim explicitly; the model may not know it (the
+            # strip_terminal_normalize rebuild drops it), so report the encoded size.
+            dim = int(self._model.get_sentence_embedding_dimension())
+            if self._truncate_dim is not None:
+                return min(dim, self._truncate_dim)
+            return dim
         if self._backend == "usif":
             dim = int(self._model.get_sentence_embedding_dimension())
             if self._truncate_dim is not None:

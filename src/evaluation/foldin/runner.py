@@ -12,6 +12,16 @@ With ``model="mvtm"`` the same is done for the MvTM (vLDA) runs under
 ``results/baselines/<dataset>/<data_run>/mvtm/latest/...`` (:mod:`.mvtm`): the
 word vectors named in a run's metadata are loaded once per process and shared,
 and the token-unit fold-in is written under ``params/`` and ``infer/``.
+
+With ``model="sentlda"`` the SentenceLDA runs under ``results/baselines/<dataset>/
+<data_run>/sentlda/latest/...`` get the sentence-unit fold-in of their frozen
+topic-word counts (:mod:`.sentlda`), in the same baseline layout, so that the two
+sentence-level models share one document-topic estimator.
+
+With ``model="bleilda"`` the gensim LDA runs under ``results/baselines/<dataset>/
+<data_run>/bleilda/latest/...`` get the token-unit fold-in of their frozen
+topic-word distributions (:mod:`.bleilda`), in the same baseline layout; the gensim
+model of a run is loaded once and shared by its splits.
 """
 
 from __future__ import annotations
@@ -32,6 +42,7 @@ from src.core.paths import (
     resolve_project_path,
 )
 from src.evaluation.foldin.artifacts import (
+    BASELINE_LAYOUT_MODELS,
     DEFAULT_CHUNK_DOCS,
     FOLDIN_MODELS,
     FoldInLayout,
@@ -75,6 +86,8 @@ DEFAULT_SUMMARY_FILENAME = "vmf_foldin_theta.csv"
 SUMMARY_FILENAME_BY_MODEL: dict[str, str] = {
     "vmf_sentence_lda": DEFAULT_SUMMARY_FILENAME,
     "mvtm": "mvtm_foldin_theta.csv",
+    "sentlda": "sentlda_foldin_theta.csv",
+    "bleilda": "bleilda_foldin_theta.csv",
 }
 CONDITION_FAILURE_POLICIES: tuple[str, ...] = ("fail-fast", "isolate")
 SUMMARY_FIELDS: tuple[str, ...] = (
@@ -104,12 +117,19 @@ SUMMARY_FIELDS: tuple[str, ...] = (
 _DISPLAY_KEY_RE = re.compile(r"^k(?P<k>\d+)_it(?P<it>\d+)(?:_|$)")
 
 
+# The models whose run directories this command writes into.
+RUN_DIR_FOLDIN_MODELS: tuple[str, ...] = tuple(
+    model for model in FOLDIN_MODELS if model in SUMMARY_FILENAME_BY_MODEL
+)
+
+
 def normalize_foldin_model(model: str) -> str:
     key = str(model).strip().lower()
-    key = {"vmf": "vmf_sentence_lda", "vlda": "mvtm"}.get(key, key)
-    if key not in FOLDIN_MODELS:
+    key = {"vmf": "vmf_sentence_lda", "vlda": "mvtm", "lda": "bleilda"}.get(key, key)
+    if key not in RUN_DIR_FOLDIN_MODELS:
         raise ValueError(
-            f"Unsupported fold-in model {model!r}; use one of {', '.join(FOLDIN_MODELS)}"
+            f"Unsupported fold-in model {model!r}; "
+            f"use one of {', '.join(RUN_DIR_FOLDIN_MODELS)}"
         )
     return key
 
@@ -117,13 +137,13 @@ def normalize_foldin_model(model: str) -> str:
 def _latest_root(
     model: str, *, dataset: str, data_run: str, results_root: Path | None
 ) -> Path:
-    if model == "mvtm":
+    if model in BASELINE_LAYOUT_MODELS:
         root = (
             Path(results_root)
             if results_root is not None
             else Path(BASELINE_RESULTS_ROOT)
         )
-        return root / str(dataset) / str(data_run) / "mvtm" / "latest"
+        return root / str(dataset) / str(data_run) / model / "latest"
     root = (
         Path(results_root)
         if results_root is not None
@@ -209,7 +229,7 @@ def iter_vmf_run_pointers(
     """Every ``CURRENT.json`` of the selected datasets and data runs, sorted.
 
     ``results_root`` overrides ``results/experiments`` (vMF Sentence LDA) or
-    ``results/baselines`` (MvTM).
+    ``results/baselines`` (MvTM, SentenceLDA).
     """
 
     model = normalize_foldin_model(model)
@@ -399,9 +419,11 @@ def run_vmf_foldin_theta(
 ) -> Path:
     """Write the fold-in θ of every selected run of ``model``; return the summary CSV.
 
-    vMF Sentence LDA runs get ``doc_topic_{split}_foldin*.pkl``; MvTM runs get
-    ``params/<category>_doc_topic_foldin*.pkl`` and the same under ``infer/``.
-    ``chunk_docs`` (MvTM only) is the number of documents per sampler call.
+    vMF Sentence LDA runs get ``doc_topic_{split}_foldin*.pkl``; MvTM,
+    SentenceLDA and gensim LDA runs get ``params/<category>_doc_topic_foldin*.pkl``
+    and the same under ``infer/``.
+    ``chunk_docs`` (the token-unit models MvTM and gensim LDA) is the number of
+    documents per sampler call.
     """
 
     model = normalize_foldin_model(model)
@@ -490,6 +512,31 @@ def run_vmf_foldin_theta(
             split_values=split_values,
             config=config,
             chunk_docs=int(chunk_docs),
+            skip_existing=skip_existing,
+            update_pointer=update_pointer,
+            outcome=outcome,
+            record_failure=_record_failure,
+            failure_exceptions=failure_exceptions,
+        )
+        return _write_summary(summary_path, outcome)
+    if model == "bleilda":
+        _run_bleilda(
+            pointers,
+            split_values=split_values,
+            config=config,
+            chunk_docs=int(chunk_docs),
+            skip_existing=skip_existing,
+            update_pointer=update_pointer,
+            outcome=outcome,
+            record_failure=_record_failure,
+            failure_exceptions=failure_exceptions,
+        )
+        return _write_summary(summary_path, outcome)
+    if model == "sentlda":
+        _run_sentlda(
+            pointers,
+            split_values=split_values,
+            config=config,
             skip_existing=skip_existing,
             update_pointer=update_pointer,
             outcome=outcome,
@@ -757,6 +804,182 @@ def _run_mvtm(
                 record_failure(exc, pointer, split)
 
 
+def _run_sentlda(
+    pointers: Sequence[VmfRunPointer],
+    *,
+    split_values: Sequence[str],
+    config: CollapsedFoldInConfig,
+    skip_existing: bool,
+    update_pointer: bool,
+    outcome: _Outcome,
+    record_failure: Any,
+    failure_exceptions: tuple[type[BaseException], ...],
+) -> None:
+    from src.evaluation.foldin.sentlda import (
+        compute_sentlda_foldin_for_run,
+        load_sentence_corpus,
+        sentlda_foldin_fingerprint,
+    )
+
+    for split in split_values:
+        for pointer in pointers:
+            started = time.perf_counter()
+            try:
+                layout = FoldInLayout.for_model("sentlda", category=pointer.category)
+                corpus = load_sentence_corpus(pointer.archive_dir, split=split)
+                fingerprint = sentlda_foldin_fingerprint(
+                    pointer.archive_dir, split=split, config=config, corpus=corpus
+                )
+                if skip_existing and foldin_is_current(
+                    pointer.archive_dir,
+                    split=split,
+                    fingerprint=fingerprint,
+                    layout=layout,
+                ):
+                    outcome.skipped += 1
+                    outcome.rows.append(
+                        _summary_row(
+                            pointer,
+                            split=split,
+                            status="skipped",
+                            fingerprint=fingerprint,
+                            total_sec=time.perf_counter() - started,
+                        )
+                    )
+                    continue
+                result = compute_sentlda_foldin_for_run(
+                    pointer.archive_dir,
+                    split=split,
+                    dataset=pointer.dataset,
+                    data_run=pointer.data_run,
+                    category=pointer.category,
+                    foldin_config=config,
+                    corpus=corpus,
+                )
+                artifacts = write_foldin_artifacts(pointer.archive_dir, result=result)
+                if update_pointer:
+                    _update_pointer(pointer, artifacts)
+                outcome.computed += 1
+                outcome.rows.append(
+                    _summary_row(
+                        pointer,
+                        split=split,
+                        status="computed",
+                        result=result,
+                        total_sec=time.perf_counter() - started,
+                    )
+                )
+                logger.info(
+                    "[%s/%s/%s] %s: SentenceLDA fold-in theta (%d x %d, %d sentences) in %.1fs",
+                    pointer.dataset,
+                    pointer.category,
+                    split,
+                    pointer.display_key,
+                    result.num_documents,
+                    result.num_topics,
+                    result.total_sentences,
+                    time.perf_counter() - started,
+                )
+            except failure_exceptions as exc:
+                record_failure(exc, pointer, split)
+
+
+def _run_bleilda(
+    pointers: Sequence[VmfRunPointer],
+    *,
+    split_values: Sequence[str],
+    config: CollapsedFoldInConfig,
+    chunk_docs: int,
+    skip_existing: bool,
+    update_pointer: bool,
+    outcome: _Outcome,
+    record_failure: Any,
+    failure_exceptions: tuple[type[BaseException], ...],
+) -> None:
+    from src.evaluation.foldin.bleilda import (
+        compute_lda_foldin_for_run,
+        lda_foldin_fingerprint,
+        lda_frozen_parameters,
+        load_lda_model,
+        load_lda_token_corpus,
+    )
+
+    # One gensim model per run, shared by its splits (the split loop is inside).
+    for pointer in pointers:
+        parameters = None
+        for split in split_values:
+            started = time.perf_counter()
+            try:
+                layout = FoldInLayout.for_model("bleilda", category=pointer.category)
+                if parameters is None:
+                    parameters = lda_frozen_parameters(
+                        load_lda_model(pointer.archive_dir)
+                    )
+                corpus = load_lda_token_corpus(pointer.archive_dir, split=split)
+                fingerprint = lda_foldin_fingerprint(
+                    pointer.archive_dir,
+                    split=split,
+                    config=config,
+                    chunk_docs=chunk_docs,
+                    corpus=corpus,
+                    parameters=parameters,
+                )
+                if skip_existing and foldin_is_current(
+                    pointer.archive_dir,
+                    split=split,
+                    fingerprint=fingerprint,
+                    layout=layout,
+                ):
+                    outcome.skipped += 1
+                    outcome.rows.append(
+                        _summary_row(
+                            pointer,
+                            split=split,
+                            status="skipped",
+                            fingerprint=fingerprint,
+                            total_sec=time.perf_counter() - started,
+                        )
+                    )
+                    continue
+                result = compute_lda_foldin_for_run(
+                    pointer.archive_dir,
+                    split=split,
+                    dataset=pointer.dataset,
+                    data_run=pointer.data_run,
+                    category=pointer.category,
+                    foldin_config=config,
+                    chunk_docs=chunk_docs,
+                    corpus=corpus,
+                    parameters=parameters,
+                )
+                artifacts = write_foldin_artifacts(pointer.archive_dir, result=result)
+                if update_pointer:
+                    _update_pointer(pointer, artifacts)
+                outcome.computed += 1
+                outcome.rows.append(
+                    _summary_row(
+                        pointer,
+                        split=split,
+                        status="computed",
+                        result=result,
+                        total_sec=time.perf_counter() - started,
+                    )
+                )
+                logger.info(
+                    "[%s/%s/%s] %s: LDA fold-in theta (%d x %d, %d tokens) in %.1fs",
+                    pointer.dataset,
+                    pointer.category,
+                    split,
+                    pointer.display_key,
+                    result.num_documents,
+                    result.num_topics,
+                    result.total_sentences,
+                    time.perf_counter() - started,
+                )
+            except failure_exceptions as exc:
+                record_failure(exc, pointer, split)
+
+
 def _write_summary(summary_path: Path, outcome: _Outcome) -> Path:
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     write_csv_rows(fieldnames=SUMMARY_FIELDS, rows=outcome.rows, path=summary_path)
@@ -785,6 +1008,7 @@ __all__ = [
     "DEFAULT_DATASETS",
     "DEFAULT_MODEL",
     "DEFAULT_SUMMARY_ROOT",
+    "RUN_DIR_FOLDIN_MODELS",
     "SUMMARY_FIELDS",
     "SUMMARY_FILENAME_BY_MODEL",
     "TASK_NAME",

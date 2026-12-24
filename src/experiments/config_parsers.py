@@ -256,15 +256,31 @@ def parse_encoder_config(raw_cfg: Dict[str, Any]) -> EncoderConfig:
         "meancenter": "mean_center",
         "whitening": "whitening",
         "whiten": "whitening",
+        "pca": "pca",
     }
     if raw_transform not in transform_aliases:
         raise ValueError(
-            "encoder.pre_normalize_transform must be one of {none, mean_center, whitening}."
+            "encoder.pre_normalize_transform must be one of "
+            "{none, mean_center, whitening, pca}."
         )
+    transform = transform_aliases[raw_transform]
 
     whitening_eps = float(enc_cfg.get("whitening_eps", 1e-5))
     if whitening_eps <= 0.0:
         raise ValueError("encoder.whitening_eps must be > 0.")
+
+    pca_components_raw = enc_cfg.get("pca_components")
+    pca_components = None if pca_components_raw is None else int(pca_components_raw)
+    if transform == "pca" and pca_components is None:
+        raise ValueError(
+            "encoder.pre_normalize_transform='pca' requires encoder.pca_components."
+        )
+    if transform != "pca" and pca_components is not None:
+        raise ValueError(
+            "encoder.pca_components is only valid with encoder.pre_normalize_transform='pca'."
+        )
+    if pca_components is not None and pca_components <= 0:
+        raise ValueError("encoder.pca_components must be > 0.")
 
     encode_batch_size_raw = enc_cfg.get("encode_batch_size")
     encode_batch_size = (
@@ -295,7 +311,13 @@ def parse_encoder_config(raw_cfg: Dict[str, Any]) -> EncoderConfig:
         tokenizer_kwargs=tokenizer_kwargs,
         normalize_embeddings=normalize_embeddings,
         truncate_dim=truncate_dim,
+        embedding_variant=enc_cfg.get("embedding_variant"),
     )
+    # The PCA dimension is part of the result identity: the reduced run must not share the
+    # latest/ pointer (and the evaluation output folders) of the full-dimension run.
+    embedding_variant = resolved.embedding_variant
+    if transform == "pca":
+        embedding_variant = f"{embedding_variant}-pca{pca_components}"
 
     return EncoderConfig(
         model_name=resolved.model_name,
@@ -314,9 +336,10 @@ def parse_encoder_config(raw_cfg: Dict[str, Any]) -> EncoderConfig:
             enc_cfg.get("strip_terminal_normalize", True),
             name="encoder.strip_terminal_normalize",
         ),
-        embedding_variant=resolved.embedding_variant,
-        pre_normalize_transform=transform_aliases[raw_transform],
+        embedding_variant=embedding_variant,
+        pre_normalize_transform=transform,
         whitening_eps=whitening_eps,
+        pca_components=pca_components,
     )
 
 

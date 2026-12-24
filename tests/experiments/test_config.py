@@ -1121,6 +1121,70 @@ def test_load_config_applies_encoder_overrides_to_default_baseline_params(
     assert cfg.baselines[2].params.strip_terminal_normalize is False
 
 
+def _preset_config(tmp_path: Path) -> Path:
+    config_path = tmp_path / "config.yaml"
+    payload = {
+        "dataset": {
+            "name": "dummy",
+            "train_csv": "data/train.csv",
+            "test_csv": "data/test.csv",
+            "categories": {"all": None},
+        },
+        "encoder": {
+            "model_name": "Qwen/Qwen3-Embedding-0.6B",
+            "device": "cpu",
+            "encode_prefix": "Instruct: x\nQuery: ",
+            "model_kwargs": {"torch_dtype": "bfloat16"},
+            "truncate_dim": 512,
+            "pre_normalize_transform": "mean_center",
+        },
+        "train": {"num_topics": 20, "num_iterations": 3},
+        "experiments": {"iterations": [0]},
+        "baselines": [{"runner": "bertopic_kmeans"}],
+        "output_root": "results/experiments",
+    }
+    config_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    return config_path
+
+
+def test_load_config_encoder_preset_replaces_the_encoder_identity(
+    tmp_path: Path,
+) -> None:
+    cfg = load_config(_preset_config(tmp_path), encoder_preset="ruri130")
+
+    assert cfg.encoder.model_name == "cl-nagoya/ruri-v3-130m"
+    assert cfg.encoder.encode_prefix == "トピック: "
+    # Fields the preset does not set are dropped, not inherited from the old block.
+    assert cfg.encoder.model_kwargs == {}
+    assert cfg.encoder.truncate_dim is None
+    # The rest of the block stays as configured.
+    assert cfg.encoder.device == "cpu"
+    assert cfg.encoder.pre_normalize_transform == "mean_center"
+    params = cfg.baselines[0].params
+    assert params.encoder_model_name == "cl-nagoya/ruri-v3-130m"
+    assert params.encode_prefix == "トピック: "
+    assert params.model_kwargs == {}
+    assert params.truncate_dim is None
+
+
+def test_load_config_encoder_preset_equals_the_written_block(tmp_path: Path) -> None:
+    cfg = load_config(_preset_config(tmp_path), encoder_preset="qwen3_4b")
+
+    assert cfg.encoder.model_name == "Qwen/Qwen3-Embedding-4B"
+    assert cfg.encoder.model_kwargs == {"torch_dtype": "bfloat16"}
+    assert cfg.encoder.truncate_dim == 1024
+    assert cfg.encoder.encode_prefix.startswith("Instruct: Identify the topic")
+
+
+def test_load_config_encoder_preset_rejects_encoder_model(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="encoder-preset"):
+        load_config(
+            _preset_config(tmp_path),
+            encoder_preset="ruri130",
+            encoder_model="baai/bge-base-en-v1.5",
+        )
+
+
 def test_load_config_parses_mvtm_params(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     payload = {
@@ -1419,3 +1483,174 @@ def test_saem_default_override_is_not_a_variant_without_yaml_keys(
     (tmp_path / "null").mkdir()
     null_path = _write_config(tmp_path / "null", payload)
     assert load_config(null_path).train.saem_burn_in is None
+
+
+def _pca_config(tmp_path: Path, encoder: dict) -> Path:
+    config_path = tmp_path / "config.yaml"
+    payload = {
+        "dataset": {
+            "name": "dummy",
+            "train_csv": "data/train.csv",
+            "test_csv": "data/test.csv",
+            "categories": {"all": None},
+        },
+        "encoder": encoder,
+        "train": {"num_topics": 20, "num_iterations": 3},
+        "experiments": {"iterations": [0]},
+        "output_root": "results/experiments",
+    }
+    config_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    return config_path
+
+
+def test_load_config_pca_transform_parses_components_and_labels_the_variant(
+    tmp_path: Path,
+) -> None:
+    cfg = load_config(
+        _pca_config(
+            tmp_path,
+            {
+                "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                "device": "cpu",
+                "pre_normalize_transform": "pca",
+                "pca_components": 16,
+            },
+        )
+    )
+    assert cfg.encoder.pre_normalize_transform == "pca"
+    assert cfg.encoder.pca_components == 16
+    assert cfg.encoder.embedding_variant == "qwen3-embedding-0-6b-pca16"
+    # The preset keeps the transform of the block and relabels the variant after the model.
+    with_preset = load_config(
+        _pca_config(
+            tmp_path,
+            {
+                "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                "pre_normalize_transform": "pca",
+                "pca_components": 16,
+            },
+        ),
+        encoder_preset="ruri130",
+    )
+    assert with_preset.encoder.embedding_variant == "ruri-pca16"
+    assert with_preset.encoder.pca_components == 16
+
+
+def test_load_config_pca_transform_validation(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="pca_components"):
+        load_config(
+            _pca_config(
+                tmp_path,
+                {
+                    "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                    "pre_normalize_transform": "pca",
+                },
+            )
+        )
+    with pytest.raises(ValueError, match="pca_components"):
+        load_config(
+            _pca_config(
+                tmp_path,
+                {
+                    "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                    "pre_normalize_transform": "mean_center",
+                    "pca_components": 16,
+                },
+            )
+        )
+    with pytest.raises(ValueError, match="pca_components"):
+        load_config(
+            _pca_config(
+                tmp_path,
+                {
+                    "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                    "pre_normalize_transform": "pca",
+                    "pca_components": 0,
+                },
+            )
+        )
+    plain = load_config(
+        _pca_config(
+            tmp_path,
+            {
+                "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                "pre_normalize_transform": "mean_center",
+            },
+        )
+    )
+    assert plain.encoder.pca_components is None
+    assert plain.encoder.embedding_variant == "qwen3-embedding-0-6b"
+
+
+def test_load_config_embedding_variant_field_and_prefix_presets(tmp_path: Path) -> None:
+    explicit = load_config(
+        _pca_config(
+            tmp_path,
+            {
+                "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                "embedding_variant": "qwen3-embedding-0-6b-kd25",
+                "pre_normalize_transform": "pca",
+                "pca_components": 128,
+            },
+        )
+    )
+    assert explicit.encoder.embedding_variant == "qwen3-embedding-0-6b-kd25-pca128"
+    # A preset drops the block's explicit label (it is an identity field) and sets its own.
+    cut = load_config(
+        _pca_config(
+            tmp_path,
+            {
+                "model_name": "Qwen/Qwen3-Embedding-0.6B",
+                "embedding_variant": "qwen3-embedding-0-6b-kd25",
+                "pre_normalize_transform": "mean_center",
+            },
+        ),
+        encoder_preset="qwen3_d256",
+    )
+    assert cut.encoder.model_name == "Qwen/Qwen3-Embedding-0.6B"
+    assert cut.encoder.truncate_dim == 256
+    assert cut.encoder.embedding_variant == "qwen3-embedding-0-6b-d256"
+    assert cut.encoder.pre_normalize_transform == "mean_center"
+    full = load_config(_preset_config(tmp_path), encoder_preset="qwen3_4b")
+    assert full.encoder.embedding_variant == "qwen3-embedding-4b"
+    with pytest.raises(ValueError, match="embedding_variant"):
+        load_config(
+            _pca_config(
+                tmp_path,
+                {"model_name": "Qwen/Qwen3-Embedding-0.6B", "embedding_variant": "a_b"},
+            )
+        )
+
+
+def test_pca_components_enter_the_condition_fingerprint_only_under_pca(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from src.experiments.vmf_runner import build_vmf_condition_payload
+
+    def payload_of(encoder: dict):
+        cfg = load_config(_pca_config(tmp_path, encoder))
+        job = SimpleNamespace(
+            config=cfg,
+            data_run_name="default",
+            train_csvs=(Path("data/train.csv"),),
+            test_csvs=(Path("data/test.csv"),),
+            fiscal_years=None,
+            iteration=0,
+            num_topics=20,
+            category="all",
+            vmf_soft_temp=1.0,
+        )
+        return build_vmf_condition_payload(job, algorithm_variant="single")
+
+    base = {
+        "model_name": "Qwen/Qwen3-Embedding-0.6B",
+        "pre_normalize_transform": "mean_center",
+    }
+    assert "embedding_pca_components" not in payload_of(base)
+    pca16 = payload_of({**base, "pre_normalize_transform": "pca", "pca_components": 16})
+    pca32 = payload_of({**base, "pre_normalize_transform": "pca", "pca_components": 32})
+    assert pca16["embedding_pca_components"] == 16
+    assert pca32["embedding_pca_components"] == 32
+    assert pca16 != pca32

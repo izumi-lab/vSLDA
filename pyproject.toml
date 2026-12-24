@@ -69,6 +69,13 @@ ml = [
     "torch (>=2.9.1,<3.0.0)",
     "transformers (>=4.57.3,<5.0.0)"
 ]
+# Japanese tokenizer. A config may pin ja_dicdir: neologd (mecab-ipadic-neologd,
+# located via MECAB_IPADIC_NEOLOGD_DIR or the system paths); UniDic is the fallback
+# dictionary when ja_dicdir is unset (`python -m unidic download` once per machine).
+ja = [
+    "mecab-python3 (>=1.0.10,<2.0.0)",
+    "unidic (>=1.1.0,<1.2.0)"
+]
 
 [project.scripts]
 setup-nltk = "scripts.setup_nltk:main"

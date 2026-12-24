@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.core.artifacts import load_json, save_json
+from src.core.artifacts import load_json
 from src.evaluation.foldin import runner as runner_module
 from src.evaluation.foldin import theta as theta_module
 from src.evaluation.foldin.runner import (
@@ -21,65 +21,10 @@ from src.evaluation.word_based.topic_assignment import CollapsedFoldInConfig
 from tests.evaluation.foldin.conftest import (
     toy_embeddings,
     toy_log_likelihoods,
-    write_vmf_run,
+    write_vmf_pointer,
 )
 
 FAST = CollapsedFoldInConfig(burn_in_sweeps=1, retained_samples=2)
-
-
-def _write_pointer(
-    results_root: Path,
-    *,
-    dataset: str = "dummy",
-    category: str = "cat",
-    display_key: str,
-    parameter_variant: str | None = None,
-    with_metadata: bool = True,
-) -> Path:
-    archive_dir = (
-        results_root
-        / dataset
-        / "default"
-        / "vmf_sentence_lda"
-        / "archive"
-        / "2026-01-01"
-        / category
-        / display_key
-        / "vmf_exec"
-    )
-    write_vmf_run(archive_dir, with_metadata=with_metadata)
-    pointer_path = (
-        results_root
-        / dataset
-        / "default"
-        / "vmf_sentence_lda"
-        / "latest"
-        / category
-        / display_key
-        / "CURRENT.json"
-    )
-    payload = {
-        "schema": "latest_result_pointer",
-        "schema_version": 1,
-        "task": "vmf_experiment",
-        "display_key": display_key,
-        "dataset": dataset,
-        "data_run": "default",
-        "category": category,
-        "archive_dir": str(archive_dir),
-        "started_at": "2026-01-01T00:00:00+00:00",
-        "execution_id": "vmf_exec",
-        "condition_fingerprint": "cond-fp",
-        "embedding_variant": "minilm",
-        "artifacts": {
-            "train_path": "doc_topic_train.pkl",
-            "infer_path": "doc_topic_test.pkl",
-        },
-    }
-    if parameter_variant is not None:
-        payload["parameter_variant"] = parameter_variant
-    save_json(payload, pointer_path)
-    return pointer_path
 
 
 def _patch_encoder(monkeypatch) -> list[str]:
@@ -124,9 +69,9 @@ def test_parse_display_key_reads_k_and_iteration() -> None:
 
 def test_select_runs_filters_and_hides_variants_by_default(tmp_path: Path) -> None:
     root = tmp_path / "experiments"
-    _write_pointer(root, display_key="k2_it0_c1_minilm")
-    _write_pointer(root, display_key="k2_it1_c1_minilm")
-    _write_pointer(root, display_key="k2_it0_c1_minilm_t-1", parameter_variant="t-1")
+    write_vmf_pointer(root, display_key="k2_it0_c1_minilm")
+    write_vmf_pointer(root, display_key="k2_it1_c1_minilm")
+    write_vmf_pointer(root, display_key="k2_it0_c1_minilm_t-1", parameter_variant="t-1")
     pointers = iter_vmf_run_pointers(datasets=["dummy"], results_root=root)
     # Sorted by K and iteration, a variant next to its main run.
     assert [item.display_key for item in pointers] == [
@@ -153,8 +98,8 @@ def test_run_encodes_each_unit_once_and_writes_every_run(
     tmp_path: Path, monkeypatch
 ) -> None:
     root = tmp_path / "experiments"
-    first = _write_pointer(root, display_key="k2_it0_c1_minilm")
-    second = _write_pointer(root, display_key="k2_it1_c1_minilm")
+    first = write_vmf_pointer(root, display_key="k2_it0_c1_minilm")
+    second = write_vmf_pointer(root, display_key="k2_it1_c1_minilm")
     calls = _patch_encoder(monkeypatch)
 
     summary = run_vmf_foldin_theta(
@@ -224,7 +169,7 @@ def test_no_update_pointer_leaves_current_json_alone(
     tmp_path: Path, monkeypatch
 ) -> None:
     root = tmp_path / "experiments"
-    pointer_path = _write_pointer(root, display_key="k2_it0_c1_minilm")
+    pointer_path = write_vmf_pointer(root, display_key="k2_it0_c1_minilm")
     before = pointer_path.read_text(encoding="utf-8")
     _patch_encoder(monkeypatch)
     run_vmf_foldin_theta(
@@ -245,8 +190,8 @@ def test_isolate_policy_records_a_broken_run_and_continues(
     tmp_path: Path, monkeypatch
 ) -> None:
     root = tmp_path / "experiments"
-    _write_pointer(root, display_key="k2_it0_c1_minilm", with_metadata=False)
-    good = _write_pointer(root, display_key="k2_it1_c1_minilm")
+    write_vmf_pointer(root, display_key="k2_it0_c1_minilm", with_metadata=False)
+    good = write_vmf_pointer(root, display_key="k2_it1_c1_minilm")
     _patch_encoder(monkeypatch)
 
     with pytest.raises(FileNotFoundError):

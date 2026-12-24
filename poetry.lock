@@ -119,7 +119,7 @@ version = "2025.11.12"
 description = "Python package for providing Mozilla's CA Bundle."
 optional = false
 python-versions = ">=3.7"
-groups = ["ml"]
+groups = ["ja", "ml"]
 files = [
     {file = "certifi-2025.11.12-py3-none-any.whl", hash = "sha256:97de8790030bbd5c2d96b7ec782fc2f7820ef8dba6db909ccf95449f2d062d4b"},
     {file = "certifi-2025.11.12.tar.gz", hash = "sha256:d8ab5478f2ecd78af242878415affce761ca6bc54a22a27e026d7c25357c3316"},
@@ -131,7 +131,7 @@ version = "3.4.4"
 description = "The Real First Universal Charset Detector. Open, modern and actively maintained alternative to Chardet."
 optional = false
 python-versions = ">=3.7"
-groups = ["ml"]
+groups = ["ja", "ml"]
 files = [
     {file = "charset_normalizer-3.4.4-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:e824f1492727fa856dd6eda4f7cee25f8518a12f3c4a56a74e8095695089cf6d"},
     {file = "charset_normalizer-3.4.4-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4bd5d4137d500351a30687c2d3971758aac9a19208fc110ccb9d7188fbe709e8"},
@@ -269,12 +269,12 @@ version = "0.4.6"
 description = "Cross-platform colored terminal text."
 optional = false
 python-versions = "!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4.*,!=3.5.*,!=3.6.*,>=2.7"
-groups = ["main", "dev", "ml"]
+groups = ["main", "dev", "ja", "ml"]
 files = [
     {file = "colorama-0.4.6-py2.py3-none-any.whl", hash = "sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"},
     {file = "colorama-0.4.6.tar.gz", hash = "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44"},
 ]
-markers = {main = "platform_system == \"Windows\"", dev = "platform_system == \"Windows\" or sys_platform == \"win32\"", ml = "platform_system == \"Windows\" or sys_platform == \"win32\""}
+markers = {main = "platform_system == \"Windows\"", dev = "platform_system == \"Windows\" or sys_platform == \"win32\"", ja = "platform_system == \"Windows\"", ml = "platform_system == \"Windows\" or sys_platform == \"win32\""}
 
 [[package]]
 name = "comm"
@@ -800,7 +800,7 @@ version = "3.11"
 description = "Internationalized Domain Names in Applications (IDNA)"
 optional = false
 python-versions = ">=3.8"
-groups = ["ml"]
+groups = ["ja", "ml"]
 files = [
     {file = "idna-3.11-py3-none-any.whl", hash = "sha256:771a87f49d9defaf64091e6e6fe9c18d4833f140bd19464795bc32d966ca37ea"},
     {file = "idna-3.11.tar.gz", hash = "sha256:795dafcc9c04ed0c1fb032c2aa73654d8e8c5023a7df64a53f39190ada629902"},
@@ -1384,6 +1384,66 @@ files = [
     {file = "mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8"},
     {file = "mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba"},
 ]
+
+[[package]]
+name = "mecab-python3"
+version = "1.0.12"
+description = "Python wrapper for the MeCab morphological analyzer for Japanese"
+optional = false
+python-versions = "*"
+groups = ["ja"]
+files = [
+    {file = "mecab_python3-1.0.12-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:276a49fa86f68e49e4b09f66173217b863601bb146c7348b010060a4c10bdb00"},
+    {file = "mecab_python3-1.0.12-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:89da9bf5ed89e00fbcb05cd76379d792c508095abda876bf411facb113a4eeb9"},
+    {file = "mecab_python3-1.0.12-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:13dba27126d1ab8fec64f58256eec74bf3006e9e12db9bbbe8ced0a418af9527"},
+    {file = "mecab_python3-1.0.12-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:572eb9ba804c71964d999cfcaf2bc3add7d7629522f088e6509c434b8c6686aa"},
+    {file = "mecab_python3-1.0.12-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:8654e3bce320800b19bb14683db77f7184bcab5f23023827bab97804591ca6a0"},
+    {file = "mecab_python3-1.0.12-cp310-cp310-win_amd64.whl", hash = "sha256:47c42624e8a406562bab1d9f8ae514bc7761a50c2cd2d6d1ff7101299c406998"},
+    {file = "mecab_python3-1.0.12-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:fe7ead7d73bce63ee4d173eeb7242ab946d3f2b7e9604c1a99e47fafa4c0f568"},
+    {file = "mecab_python3-1.0.12-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:0e35d0b395cf5c2bb157fabecdda94e0547feb55cb27636bac9a4838525bf692"},
+    {file = "mecab_python3-1.0.12-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:2c0c87d9524884412c1f43d801bb605311072463315dc40a5e12f2c0c7e1d24c"},
+    {file = "mecab_python3-1.0.12-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:ea46700f967b9d72e3e9e4c3b0c2cd34d180fdd5b524b57967adbc61c667a5ce"},
+    {file = "mecab_python3-1.0.12-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:864fa2dabc4dda605e89314c03aef060548bb3758acd079f898148eda11a0497"},
+    {file = "mecab_python3-1.0.12-cp311-cp311-win_amd64.whl", hash = "sha256:451b19fb0384f114b34e9cdcb1fb168922a94b3051c2c8bba605e0620d1ff533"},
+    {file = "mecab_python3-1.0.12-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:641ad39ecd1cd565019fb5b78e471e7b6baff03958b2c05db5c2f7226cb17750"},
+    {file = "mecab_python3-1.0.12-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:477d22faac294d7d4acc52966221fc63785f050ce1ca94cc74de42c8b1bbde2e"},
+    {file = "mecab_python3-1.0.12-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:3ca8591fbb30253df8f283f3c5b7c9fc593c6e290e985a453e9a7b8345f04d0f"},
+    {file = "mecab_python3-1.0.12-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:2429b3977e62b65cd36f098b6814da427c54afe11da97ca39e85dbad2c0f1342"},
+    {file = "mecab_python3-1.0.12-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:dae0605065e9eda6f3aa74dd08c781de7371a447aec3fa6d3e31d7340bd6e5f0"},
+    {file = "mecab_python3-1.0.12-cp312-cp312-win_amd64.whl", hash = "sha256:ef10b35d580e90a776e2e672fe516f371c48cd0ebeaa4f1e0bcb902e216724ba"},
+    {file = "mecab_python3-1.0.12-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:db8757fd214692ffb68c280d46a466f94fdca61c06153d5dd2f9902fd3f69213"},
+    {file = "mecab_python3-1.0.12-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:84243d7419fc8ff2f3144a727068720eeda99ac9498b1ec612c5346803436d26"},
+    {file = "mecab_python3-1.0.12-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:9f877382a9e0c8789308c5506d92f5e4138117eebb6b030a87d66318f93030a5"},
+    {file = "mecab_python3-1.0.12-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:078cb752f1601b1ac6d31c20ae561b3dc3ca96893aa8c486655a41527801a6b1"},
+    {file = "mecab_python3-1.0.12-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:34b1dd02bba8f14961539546848f962ecb491517a4b026c46cd9fe393831079d"},
+    {file = "mecab_python3-1.0.12-cp313-cp313-win_amd64.whl", hash = "sha256:ad8508d0bf9827b6ad4b3537d144a1ecbbd6a6841b74430c6b74fe4b8766aa42"},
+    {file = "mecab_python3-1.0.12-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:2b9456d1e0b5686d106a1d5839c9e0ac1a05f2e0ff3ff8480119551bd1ca1837"},
+    {file = "mecab_python3-1.0.12-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:7f722a5b88aed9fc4a2f927f6fb4ec0095fbe393119a6070d7d46eea05ce8b69"},
+    {file = "mecab_python3-1.0.12-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:680ae889c2e9748e980347f21ac04cef30e01624c8b62571c5f999ab6668feea"},
+    {file = "mecab_python3-1.0.12-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:019be4838f437b9e4b9cd5e1e615bdcbc2859ed3171fa921f7c6b8fe5222bd25"},
+    {file = "mecab_python3-1.0.12-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f88232df9af6d1773822ede87eb8cd1896ca234a92225ea0b03638a60cfbf289"},
+    {file = "mecab_python3-1.0.12-cp314-cp314-win_amd64.whl", hash = "sha256:c6e433c43e3a28d98ef0d85e89709f47c43e72f5b570687f1aef50cbaa8d4b45"},
+    {file = "mecab_python3-1.0.12-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:c9b8158c9ac13fce0a842f1ef590cabb28c1db09db17192e6bdbecd291ff37fc"},
+    {file = "mecab_python3-1.0.12-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:04342996c8fc214a942dc39c6768f0a8290a2f1b71f7bcfc51414048e504d265"},
+    {file = "mecab_python3-1.0.12-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:06bc3043a21db5b2476479ded1e95bc94d79ae730fb212cb70b103ef89a408c8"},
+    {file = "mecab_python3-1.0.12-cp38-cp38-macosx_10_9_universal2.whl", hash = "sha256:0f2cf15876461b290e261ca845ec20892a9cd30b7db20bee67ae7d96e93a63e0"},
+    {file = "mecab_python3-1.0.12-cp38-cp38-macosx_10_9_x86_64.whl", hash = "sha256:b6d9ddff92332c275e9b3a48df605026832fe5a8e94a9befc8a717e2c6396a39"},
+    {file = "mecab_python3-1.0.12-cp38-cp38-macosx_11_0_arm64.whl", hash = "sha256:714cf895fd1a779c220ecef9ecd26835e76821f22e9d728ac565eb0e79b63228"},
+    {file = "mecab_python3-1.0.12-cp38-cp38-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e0aa7125401e023022670dab10afb8d8b8b330917bab3e08d810e2739e9d045c"},
+    {file = "mecab_python3-1.0.12-cp38-cp38-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d36b8bd105955324f6c2f5c2b8a7ef5ab45cbb9d28e1e6973ef6e4c0ec5737fd"},
+    {file = "mecab_python3-1.0.12-cp38-cp38-win_amd64.whl", hash = "sha256:5ccde52cef4036c6b8937b756e1c6e2ec27f407119c91ad8472ec118297173ba"},
+    {file = "mecab_python3-1.0.12-cp39-cp39-macosx_10_9_universal2.whl", hash = "sha256:e2b1466efec243c66d654e129dc6ddb60bea753ba27678c85ea6a7d7d8ee9052"},
+    {file = "mecab_python3-1.0.12-cp39-cp39-macosx_10_9_x86_64.whl", hash = "sha256:39eada926c332701ae63f92026d66b09681fbbf03b755ed12045ef6f842ffb90"},
+    {file = "mecab_python3-1.0.12-cp39-cp39-macosx_11_0_arm64.whl", hash = "sha256:d9ff388b1b4a53d3d386baf1e4e2b81d9f0c857ab4b36676340b9230bd777d9e"},
+    {file = "mecab_python3-1.0.12-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:71fe4c53dd9412e99731a0c502b12e97ed41745c672e44e90b1bc74b20f8a7ed"},
+    {file = "mecab_python3-1.0.12-cp39-cp39-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:a04ed083b66aea30727a4a566e1f0fe4f80fef4dc79a6578630d64f6217c2b78"},
+    {file = "mecab_python3-1.0.12-cp39-cp39-win_amd64.whl", hash = "sha256:f72f3186dd9687124eeccdf194611c7cad0214fbe75fe3e2d5bce0c4e737b646"},
+    {file = "mecab_python3-1.0.12.tar.gz", hash = "sha256:9aba1e56ef80dd97147dcbf8e3508147af129fb46cec0e432b85f96a9bdaa4b9"},
+]
+
+[package.extras]
+unidic = ["unidic"]
+unidic-lite = ["unidic-lite"]
 
 [[package]]
 name = "mpmath"
@@ -2111,6 +2171,18 @@ tests = ["check-manifest", "coverage (>=7.4.2)", "defusedxml", "markdown2", "ole
 xmp = ["defusedxml"]
 
 [[package]]
+name = "plac"
+version = "1.4.7"
+description = "The smartest command line arguments parser in the world"
+optional = false
+python-versions = "*"
+groups = ["ja"]
+files = [
+    {file = "plac-1.4.7-py2.py3-none-any.whl", hash = "sha256:8af4bcd5d52e06c31fab641bffb7040d0eb0e579e2f70a4d2e87af5eed0612ea"},
+    {file = "plac-1.4.7.tar.gz", hash = "sha256:957ffbab8ea8ab8c0b9f2694daa2a95f3560151cd162bcbc91e97ff94d45c4f9"},
+]
+
+[[package]]
 name = "platformdirs"
 version = "4.5.0"
 description = "A small Python package for determining appropriate platform-specific dirs, e.g. a `user data dir`."
@@ -2606,7 +2678,7 @@ version = "2.32.5"
 description = "Python HTTP for Humans."
 optional = false
 python-versions = ">=3.9"
-groups = ["ml"]
+groups = ["ja", "ml"]
 files = [
     {file = "requests-2.32.5-py3-none-any.whl", hash = "sha256:2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6"},
     {file = "requests-2.32.5.tar.gz", hash = "sha256:dbba0bac56e100853db0ea71b82b4dfd5fe2bf6d3754a8893c3af500cec7d7cf"},
@@ -3241,7 +3313,7 @@ version = "4.67.1"
 description = "Fast, Extensible Progress Meter"
 optional = false
 python-versions = ">=3.7"
-groups = ["main", "ml"]
+groups = ["main", "ja", "ml"]
 files = [
     {file = "tqdm-4.67.1-py3-none-any.whl", hash = "sha256:26445eca388f82e72884e0d580d5464cd801a3ea01e63e5601bdff9ba6a48de2"},
     {file = "tqdm-4.67.1.tar.gz", hash = "sha256:f8aef9c52c08c13a65f30ea34f4e5aac3fd1a34959879d7e59e63027286627f2"},
@@ -3447,12 +3519,29 @@ tbb = ["tbb (>=2019.0)"]
 test = ["pytest"]
 
 [[package]]
+name = "unidic"
+version = "1.1.0"
+description = "UniDic packaged for Python"
+optional = false
+python-versions = ">=3.5"
+groups = ["ja"]
+files = [
+    {file = "unidic-1.1.0.tar.gz", hash = "sha256:0ab91c05de342c84d2a6314901fd3afb9061ecd7534dd4a0431dccbb87d921b7"},
+]
+
+[package.dependencies]
+plac = ">=1.1.3,<2.0.0"
+requests = ">=2.22.0,<3.0.0"
+tqdm = ">=4.41.1,<5.0.0"
+wasabi = ">=0.6.0,<1.0.0"
+
+[[package]]
 name = "urllib3"
 version = "2.5.0"
 description = "HTTP library with thread-safe connection pooling, file post, and more."
 optional = false
 python-versions = ">=3.9"
-groups = ["ml"]
+groups = ["ja", "ml"]
 files = [
     {file = "urllib3-2.5.0-py3-none-any.whl", hash = "sha256:e6b01673c0fa6a13e374b50871808eb3bf7046c4b125b216f6bf1cc604cff0dc"},
     {file = "urllib3-2.5.0.tar.gz", hash = "sha256:3fc47733c7e419d4bc3f6b3dc2b4f890bb743906a30d56ba4a5bfa4bbff92760"},
@@ -3463,6 +3552,18 @@ brotli = ["brotli (>=1.0.9) ; platform_python_implementation == \"CPython\"", "b
 h2 = ["h2 (>=4,<5)"]
 socks = ["pysocks (>=1.5.6,!=1.5.7,<2.0)"]
 zstd = ["zstandard (>=0.18.0)"]
+
+[[package]]
+name = "wasabi"
+version = "0.10.1"
+description = "A lightweight console printing and formatting toolkit"
+optional = false
+python-versions = "*"
+groups = ["ja"]
+files = [
+    {file = "wasabi-0.10.1-py3-none-any.whl", hash = "sha256:fe862cc24034fbc9f04717cd312ab884f71f51a8ecabebc3449b751c2a649d83"},
+    {file = "wasabi-0.10.1.tar.gz", hash = "sha256:c8e372781be19272942382b14d99314d175518d7822057cb7a97010c4259d249"},
+]
 
 [[package]]
 name = "wcwidth"

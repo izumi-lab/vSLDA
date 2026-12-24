@@ -170,6 +170,18 @@ class CtmParams:
     num_epochs: int = 50
     num_samples: int = 20
     batch_size_cap: int = 64
+    # Bag of words (2026-12-06). ``library``: the library's own CountVectorizer()
+    # on the joined tokens (lower-cased, one-character words and the brackets of
+    # <NUM> dropped). ``tokens``: the preprocessed tokens counted as they are,
+    # keeping the words of at least ``bow_min_df`` documents and of at most a
+    # ``bow_max_df`` share of them (the thresholds of the evaluation dictionary are
+    # 3 and 0.7), without ``bow_exclude_tokens``, at most ``bow_max_features``
+    # words (the most frequent). Needs ``use_custom_embeddings``.
+    bow_vocabulary: str = "library"
+    bow_min_df: int = 1
+    bow_max_df: float = 1.0
+    bow_exclude_tokens: tuple[str, ...] = ()
+    bow_max_features: int | None = None
 
 
 @dataclass(frozen=True)
@@ -587,7 +599,7 @@ def parse_ctm_params(options: dict[str, Any]) -> CtmParams:
         model_key="contextual_model_name",
         prefix_key="contextual_encode_prefix",
     )
-    return CtmParams(
+    params = CtmParams(
         contextual_model_name=common["encoder_model_name"],
         contextual_encode_prefix=common["encode_prefix"],
         encoder_backend=common["encoder_backend"],
@@ -603,7 +615,39 @@ def parse_ctm_params(options: dict[str, Any]) -> CtmParams:
         num_epochs=int(options.get("num_epochs", 50)),
         num_samples=int(options.get("num_samples", 20)),
         batch_size_cap=int(options.get("batch_size_cap", 64)),
+        bow_vocabulary=str(options.get("bow_vocabulary", "library")),
+        bow_min_df=int(options.get("bow_min_df", 1)),
+        bow_max_df=float(options.get("bow_max_df", 1.0)),
+        bow_exclude_tokens=tuple(
+            str(token) for token in (options.get("bow_exclude_tokens") or ())
+        ),
+        bow_max_features=(
+            None
+            if options.get("bow_max_features") is None
+            else int(options["bow_max_features"])
+        ),
     )
+    if params.bow_vocabulary not in {"library", "tokens"}:
+        raise ValueError(
+            "ctm params.bow_vocabulary must be library or tokens: "
+            f"{params.bow_vocabulary!r}."
+        )
+    if params.bow_vocabulary == "library" and (
+        params.bow_min_df != 1
+        or params.bow_max_df != 1.0
+        or params.bow_exclude_tokens
+        or params.bow_max_features is not None
+    ):
+        raise ValueError("ctm params.bow_* filters require bow_vocabulary: tokens.")
+    if params.bow_vocabulary == "tokens" and not params.use_custom_embeddings:
+        raise ValueError(
+            "ctm params.bow_vocabulary tokens requires use_custom_embeddings."
+        )
+    if params.bow_min_df < 1 or not 0.0 < params.bow_max_df <= 1.0:
+        raise ValueError("ctm params.bow_min_df must be >= 1 and bow_max_df in (0, 1].")
+    if params.bow_max_features is not None and params.bow_max_features < 1:
+        raise ValueError("ctm params.bow_max_features must be >= 1.")
+    return params
 
 
 def parse_senclu_params(options: dict[str, Any]) -> SenCluParams:
@@ -1034,8 +1078,41 @@ def baseline_params_to_options(params: BaselineParams | None) -> dict[str, Any]:
     raise TypeError(f"Unsupported baseline params type: {type(params).__name__}")
 
 
+# Options added after runs already existed (2026-12-06): at their default value they are
+# left out of the parameter variant and of the condition fingerprint, so that the ids of
+# the earlier CTM runs stay what they were.
+PARAMS_ADDED_WITH_DEFAULTS: dict[str, Any] = {
+    "bow_vocabulary": "library",
+    "bow_min_df": 1,
+    "bow_max_df": 1.0,
+    "bow_exclude_tokens": (),
+    "bow_max_features": None,
+}
+
+
+def baseline_params_to_identity_options(
+    params: BaselineParams | None,
+) -> dict[str, Any]:
+    """The options that make up a run's identity (parameter variant, fingerprint)."""
+
+    return baseline_params_to_options(params)
+
+
+def _added_defaults_for(options: dict[str, Any]) -> dict[str, Any]:
+    return PARAMS_ADDED_WITH_DEFAULTS
+
+
+def drop_added_defaults(options: dict[str, Any]) -> dict[str, Any]:
+    added = _added_defaults_for(options)
+    return {
+        key: value
+        for key, value in options.items()
+        if key not in added or value != added[key]
+    }
+
+
 def baseline_params_to_variant(params: BaselineParams | None) -> str:
-    options = baseline_params_to_options(params)
+    options = baseline_params_to_identity_options(params)
     if not options:
         return "default"
 
@@ -1050,6 +1127,7 @@ def baseline_params_to_variant(params: BaselineParams | None) -> str:
         "truncate_dim": None,
         "covariance_type": "full",
     }
+    omit_defaults.update(_added_defaults_for(options))
     if isinstance(params, (CtmParams, SenCluParams)):
         omit_defaults["encode_batch_size"] = 128
     if isinstance(params, CtmParams):

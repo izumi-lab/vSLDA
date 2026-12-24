@@ -897,3 +897,55 @@ def test_training_foldin_writes_the_artifacts_the_posthoc_command_recognizes(
         assert foldin_is_current(
             tmp_path, split=split, fingerprint=meta["splits"][split]["fingerprint"]
         )
+
+
+def test_vmf_artifact_payload_writes_the_pca_projection(tmp_path: Path) -> None:
+    preprocessor = EmbeddingPreprocessor(mode="pca", pca_components=2)
+    preprocessor.mean_ = np.array([0.1, -0.1, 0.0], dtype=np.float64)
+    preprocessor.projection_ = np.array(
+        [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]], dtype=np.float64
+    )
+    preprocessor._fitted = True
+
+    def payload_with(pre, transform, **extra):
+        return build_vmf_model_artifact_payload(
+            average_ll=[-1.0],
+            iteration_diagnostics=[],
+            embedding_cache={},
+            alpha=np.array([0.5, 0.5]),
+            num_topics=2,
+            kappa_default=10.0,
+            max_kappa=10_000.0,
+            num_components=1,
+            pre_normalize_transform=transform,
+            whitening_eps=1e-5,
+            algorithm_variant=None,
+            topic_counts=np.array([1, 1]),
+            topic_counts_per_doc=np.array([[1, 0], [0, 1]]),
+            topic_means=np.eye(2),
+            sum_topic_vectors=np.eye(2),
+            kappa_per_topic=np.array([2.0, 3.0]),
+            mixture_weights=np.array([[1.0], [1.0]]),
+            component_means=np.array([[[1.0, 0.0]], [[0.0, 1.0]]]),
+            embedding_preprocessor=pre,
+            **extra,
+        )
+
+    saved = save_vmf_model_artifacts(
+        payload_with(preprocessor, "pca", pca_components=2), tmp_path / "pca"
+    )
+    params = load_json(saved["params"])
+    assert params["pre_normalize_transform"] == "pca"
+    assert params["pca_components"] == 2
+    np.testing.assert_allclose(
+        load_pickle(saved["embedding_transform_projection"]), preprocessor.projection_
+    )
+
+    centred = EmbeddingPreprocessor(mode="mean_center")
+    centred.mean_ = np.zeros(2)
+    centred._fitted = True
+    saved_plain = save_vmf_model_artifacts(
+        payload_with(centred, "mean_center"), tmp_path / "plain"
+    )
+    assert "pca_components" not in load_json(saved_plain["params"])
+    assert "embedding_transform_projection" not in saved_plain

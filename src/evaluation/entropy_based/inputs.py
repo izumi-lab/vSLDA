@@ -248,8 +248,9 @@ def _candidate_paths(
 ) -> tuple[Path, Path, Path, Path, Path]:
     """Return ``(soft_doc, sentence_soft, hard_doc, foldin_doc, foldin_counts_doc)`` paths.
 
-    Only the vMF family (vMF, MvTM) holds the fold-in files; the other baseline
-    paths are named for uniformity and never exist.
+    The vMF family (vMF, MvTM) reads the fold-in files; for the other baselines the
+    paths are named for uniformity. SentenceLDA runs do hold them, but ``auto``
+    keeps resolving to ``soft_proxy`` for that model.
     """
     if model == "vmf":
         return (

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from src.evaluation.word_based.corpus_bundle import (
     build_dictionary_and_corpus,
@@ -176,3 +177,79 @@ def test_reference_band_rejects_an_empty_result() -> None:
         assert "empty after filtering" in str(error)
     else:  # pragma: no cover - guarded by the assertion above
         raise AssertionError("expected ValueError for an empty dictionary")
+
+
+def _group_texts() -> list[list[str]]:
+    # "house" is repeated by group A across three documents; "shared" is written by
+    # three groups; "common" by all of them.
+    return [
+        ["house", "common", "shared"],
+        ["house", "common", "shared"],
+        ["house", "common"],
+        ["common", "shared"],
+        ["common"],
+    ]
+
+
+_GROUPS = ["A", "A", "A", "B", "C"]
+
+
+def test_group_floor_defaults_do_not_change_the_vocabulary() -> None:
+    baseline, baseline_bow = build_dictionary_and_corpus(
+        _group_texts(), dict_no_below=1, dict_no_above=1.0
+    )
+    explicit, explicit_bow = build_dictionary_and_corpus(
+        _group_texts(),
+        dict_no_below=1,
+        dict_no_above=1.0,
+        document_groups=_GROUPS,
+        dict_min_group_df=0,
+        keep_token=None,
+    )
+
+    assert [baseline[i] for i in range(len(baseline))] == [
+        explicit[i] for i in range(len(explicit))
+    ]
+    assert baseline_bow == explicit_bow
+
+
+def test_group_floor_drops_words_of_too_few_groups() -> None:
+    dictionary, _ = build_dictionary_and_corpus(
+        _group_texts(),
+        dict_no_below=1,
+        dict_no_above=1.0,
+        document_groups=_GROUPS,
+        dict_min_group_df=2,
+    )
+
+    # "house" is in three documents but only one group.
+    assert set(dictionary.token2id) == {"common", "shared"}
+
+
+def test_group_floor_requires_aligned_groups() -> None:
+    with pytest.raises(ValueError, match="document_groups"):
+        build_dictionary_and_corpus(
+            _group_texts(), dict_no_below=1, dict_no_above=1.0, dict_min_group_df=2
+        )
+    with pytest.raises(ValueError, match="labels for"):
+        build_dictionary_and_corpus(
+            _group_texts(),
+            dict_no_below=1,
+            dict_no_above=1.0,
+            document_groups=["A"],
+            dict_min_group_df=2,
+        )
+
+
+def test_keep_token_predicate_filters_the_vocabulary() -> None:
+    dictionary, corpus = build_dictionary_and_corpus(
+        _group_texts(),
+        dict_no_below=1,
+        dict_no_above=1.0,
+        keep_token=lambda token: token != "shared",
+    )
+
+    assert "shared" not in dictionary.token2id
+    assert all(
+        dictionary[token_id] != "shared" for doc in corpus for token_id, _ in doc
+    )

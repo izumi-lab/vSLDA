@@ -38,6 +38,112 @@ MODEL_DEFAULT_KWARGS: dict[str, dict[str, Any]] = {
     },
 }
 
+# Named encoder blocks selected with ``experiments run --encoder-preset <tag>``: one config per
+# corpus, the encoder chosen on the command line instead of one YAML copy per encoder. Each
+# preset replaces the identity fields of the config's encoder block (ENCODER_PRESET_FIELDS);
+# device, pre_normalize_transform, strip_terminal_normalize and whitening_eps stay as configured.
+# Values are written exactly as the per-encoder configs had them (case included), so the
+# embedding-cache key and the run identity are unchanged. Opt-in only: nothing here changes how
+# a config without --encoder-preset resolves.
+# ``embedding_variant`` (optional) names the result path explicitly instead of the model alias;
+# a preset that reduces the dimension of an encoder already in use needs it, otherwise its runs
+# would share the latest/ pointer of the full-dimension runs. Hyphens only (``_`` separates the
+# fields of a display key).
+ENCODER_PRESET_FIELDS: tuple[str, ...] = (
+    "model_name",
+    "encode_prefix",
+    "encode_prompt",
+    "encode_prompt_name",
+    "model_kwargs",
+    "truncate_dim",
+    "embedding_variant",
+)
+_EMBEDDING_VARIANT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_QWEN3_INSTRUCTION = (
+    "Instruct: Identify the topic or theme of the given sentence\nQuery: "
+)
+ENCODER_PRESETS: dict[str, dict[str, Any]] = {
+    # Japanese
+    "ruri30": {"model_name": "cl-nagoya/ruri-v3-30m", "encode_prefix": "トピック: "},
+    "ruri70": {"model_name": "cl-nagoya/ruri-v3-70m", "encode_prefix": "トピック: "},
+    "ruri130": {"model_name": "cl-nagoya/ruri-v3-130m", "encode_prefix": "トピック: "},
+    "ruri310": {"model_name": "cl-nagoya/ruri-v3-310m", "encode_prefix": "トピック: "},
+    "me5s": {
+        "model_name": "intfloat/multilingual-e5-small",
+        "encode_prefix": "query: ",
+    },
+    # Multilingual
+    "me5l": {
+        "model_name": "intfloat/multilingual-e5-large",
+        "encode_prefix": "query: ",
+    },
+    "bgem3": {"model_name": "BAAI/bge-m3"},
+    # Decoder-based (last-token pooling, left padding from the model's sentence-transformers
+    # config); the same clustering instruction on every sentence (MTEB convention), bf16.
+    "qwen3": {
+        "model_name": "Qwen/Qwen3-Embedding-0.6B",
+        "encode_prefix": _QWEN3_INSTRUCTION,
+        "model_kwargs": {"torch_dtype": "bfloat16"},
+    },
+    # Larger Qwen3 embeddings cut to 1024 dimensions (Matryoshka), comparable with 0.6B.
+    "qwen3_4b": {
+        "model_name": "Qwen/Qwen3-Embedding-4B",
+        "encode_prefix": _QWEN3_INSTRUCTION,
+        "model_kwargs": {"torch_dtype": "bfloat16"},
+        "truncate_dim": 1024,
+    },
+    "qwen3_8b": {
+        "model_name": "Qwen/Qwen3-Embedding-8B",
+        "encode_prefix": _QWEN3_INSTRUCTION,
+        "model_kwargs": {"torch_dtype": "bfloat16"},
+        "truncate_dim": 1024,
+    },
+    # Qwen3-0.6B cut to its Matryoshka prefixes (dimension-reduction ablation, 2026-10-30).
+    # Each is its own embedding cache and its own result path (``-d<N>``); the 1024-dim runs of
+    # ``qwen3`` keep their names.
+    **{
+        f"qwen3_d{dim}": {
+            "model_name": "Qwen/Qwen3-Embedding-0.6B",
+            "encode_prefix": _QWEN3_INSTRUCTION,
+            "model_kwargs": {"torch_dtype": "bfloat16"},
+            "truncate_dim": dim,
+            "embedding_variant": f"qwen3-embedding-0-6b-d{dim}",
+        }
+        for dim in (64, 128, 256, 512)
+    },
+    # Decoder-based Japanese model (last-token pooling, 1792 dimensions, no Matryoshka training;
+    # non-commercial licence). Clustering instruction of the model card, verbatim.
+    "sarashina2": {
+        "model_name": "sbintuitions/sarashina-embedding-v2-1b",
+        "encode_prefix": (
+            "task: 与えられたドキュメントのトピックまたはテーマを特定してください。\nquery: "
+        ),
+        "model_kwargs": {"torch_dtype": "bfloat16"},
+    },
+    # English
+    "bgebase": {"model_name": "BAAI/bge-base-en-v1.5"},
+    "bgelarge": {"model_name": "BAAI/bge-large-en-v1.5"},
+    "minilm": {"model_name": "sentence-transformers/all-minilm-l6-v2"},
+    "gtebase": {"model_name": "thenlper/gte-base"},
+    "e5large2": {"model_name": "intfloat/e5-large-v2", "encode_prefix": "query: "},
+}
+
+
+def encoder_preset(tag: str) -> dict[str, Any]:
+    """A copy of the named encoder block (ENCODER_PRESETS); unknown tags raise."""
+
+    key = str(tag).strip().lower()
+    if key not in ENCODER_PRESETS:
+        raise ValueError(
+            f"Unknown encoder preset '{tag}'. "
+            f"Available: {', '.join(sorted(ENCODER_PRESETS))}."
+        )
+    preset = ENCODER_PRESETS[key]
+    return {
+        field: dict(value) if isinstance(value, dict) else value
+        for field, value in preset.items()
+    }
+
 
 @dataclass(frozen=True)
 class ResolvedEncoderSettings:
@@ -135,6 +241,7 @@ def resolve_encoder_settings(
     tokenizer_kwargs: Mapping[str, Any] | None = None,
     normalize_embeddings: bool | None = None,
     truncate_dim: int | None = None,
+    embedding_variant: str | None = None,
 ) -> ResolvedEncoderSettings:
     resolved_backend = normalize_encoder_backend(model_name, backend)
     resolved_pooling = None if pooling is None else str(pooling).strip().lower()
@@ -181,6 +288,16 @@ def resolve_encoder_settings(
     if resolved_truncate_dim is not None and resolved_truncate_dim <= 0:
         raise ValueError("encoder.truncate_dim must be > 0.")
 
+    if embedding_variant is None or not str(embedding_variant).strip():
+        resolved_variant = encoder_model_alias(model_name)
+    else:
+        resolved_variant = str(embedding_variant).strip().lower()
+        if not _EMBEDDING_VARIANT_PATTERN.match(resolved_variant):
+            raise ValueError(
+                "encoder.embedding_variant must consist of [a-z0-9-] only (no '_': it "
+                f"separates the fields of a result path), got {embedding_variant!r}."
+            )
+
     return ResolvedEncoderSettings(
         model_name=str(model_name),
         backend=resolved_backend,
@@ -193,7 +310,7 @@ def resolve_encoder_settings(
         tokenizer_kwargs={} if tokenizer_kwargs is None else dict(tokenizer_kwargs),
         normalize_embeddings=normalize_embeddings,
         truncate_dim=resolved_truncate_dim,
-        embedding_variant=encoder_model_alias(model_name),
+        embedding_variant=resolved_variant,
     )
 
 
@@ -210,6 +327,7 @@ def encoder_config_payload(
     tokenizer_kwargs: Mapping[str, Any] | None = None,
     normalize_embeddings: bool | None = None,
     truncate_dim: int | None = None,
+    embedding_variant: str | None = None,
 ) -> dict[str, Any]:
     return resolve_encoder_settings(
         model_name=model_name,
@@ -223,4 +341,5 @@ def encoder_config_payload(
         tokenizer_kwargs=tokenizer_kwargs,
         normalize_embeddings=normalize_embeddings,
         truncate_dim=truncate_dim,
+        embedding_variant=embedding_variant,
     ).payload()

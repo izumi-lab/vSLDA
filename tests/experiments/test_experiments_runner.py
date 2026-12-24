@@ -893,3 +893,72 @@ def test_process_category_impl_writes_vmf_archive_and_latest_pointer(
     assert config_payload["num_topics"] == 10
     assert config_payload["seed"] == DEFAULT_RANDOM_SEED
     assert (archive_dir / "metadata.json").exists()
+
+
+def test_build_vmf_run_options_carries_pca_components_when_configured() -> None:
+    job = SimpleNamespace(
+        train_csvs=[Path("train.csv")],
+        test_csvs=[Path("test.csv")],
+        vmf_soft_temp=1.0,
+        data_run_name="default",
+    )
+    train = SimpleNamespace(
+        num_iterations=2,
+        alpha=None,
+        kappa_default=10.0,
+        num_components=1,
+        gibbs_sweeps=1,
+        num_samples=1,
+        estimate_alpha=False,
+        alpha_update_every=1,
+        alpha_max_iter=1,
+        alpha_tol=1e-5,
+        avg_log_likelihood_every=1,
+        invariant_check_every=1,
+    )
+    preprocess = SimpleNamespace(
+        delimiter=" / ",
+        language="english",
+        segmenter="delimiter",
+        tokenizer="default",
+        text_column="data",
+        target_column="target_str",
+        ja_replace_num=True,
+        ja_stopwords_path=None,
+        ja_dicdir=None,
+        ja_require_unidic=True,
+    )
+
+    def options_for(encoder):
+        return _build_vmf_run_options(
+            job=job,
+            cfg=SimpleNamespace(train=train, encoder=encoder, preprocess=preprocess),
+            axes=SimpleNamespace(algorithm_variant="single"),
+            logger=object(),
+            vmf_out_dir=Path("results/run"),
+            resolved_targets=None,
+            vmf_condition_id="cond",
+            vmf_condition_fingerprint="fp",
+            started_at="2026-10-30T00:00:00+00:00",
+            execution_id="exec",
+        ).to_request_options()
+
+    plain = options_for(
+        SimpleNamespace(
+            model_name="dummy-encoder",
+            device="cpu",
+            pre_normalize_transform="mean_center",
+            whitening_eps=1e-5,
+        )
+    )
+    assert plain["encoder_pca_components"] is None
+    reduced = options_for(
+        SimpleNamespace(
+            model_name="dummy-encoder",
+            device="cpu",
+            pre_normalize_transform="pca",
+            whitening_eps=1e-5,
+            pca_components=32,
+        )
+    )
+    assert reduced["encoder_pca_components"] == 32

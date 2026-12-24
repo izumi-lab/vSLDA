@@ -41,6 +41,7 @@ def build_vmf_model_artifact_payload(
     whitening_eps: float,
     algorithm_variant: str | None,
     topic_counts: np.ndarray,
+    pca_components: int | None = None,
     topic_counts_per_doc: np.ndarray,
     topic_means: np.ndarray,
     sum_topic_vectors: np.ndarray,
@@ -64,7 +65,14 @@ def build_vmf_model_artifact_payload(
         arrays["embedding_transform_whitening_matrix"] = (
             embedding_preprocessor.whitening_matrix_
         )
+    if embedding_preprocessor.projection_ is not None:
+        arrays["embedding_transform_projection"] = embedding_preprocessor.projection_
 
+    # "pca_components" is written only for the PCA transform so that params.json of every
+    # other run keeps its historical keys.
+    pca_params = (
+        {} if pca_components is None else {"pca_components": int(pca_components)}
+    )
     return VMFModelArtifactPayload(
         params={
             "average_ll": list(average_ll),
@@ -77,6 +85,7 @@ def build_vmf_model_artifact_payload(
             "num_components": int(num_components),
             "pre_normalize_transform": pre_normalize_transform,
             "whitening_eps": float(whitening_eps),
+            **pca_params,
             "algorithm_variant": algorithm_variant,
         },
         arrays=arrays,

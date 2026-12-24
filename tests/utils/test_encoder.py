@@ -134,6 +134,22 @@ def test_sentence_encoder_uses_default_encode_batch_size(monkeypatch) -> None:
     ]
 
 
+def test_sentence_encoder_dimension_reflects_truncate_dim(monkeypatch) -> None:
+    # A model that does not know the truncation (as after the strip_terminal_normalize
+    # rebuild) still reports the dimension encode() returns (Qwen3-8B, 2026-10-27).
+    monkeypatch.setattr(
+        "src.utils.encoder.SentenceTransformer", _FakeSentenceTransformer
+    )
+
+    truncated = SentenceEncoder(
+        "fake-model", device="cpu", truncate_dim=1, strip_terminal_normalize=False
+    )
+    full = SentenceEncoder("fake-model", device="cpu", strip_terminal_normalize=False)
+
+    assert truncated.get_sentence_embedding_dimension() == 1
+    assert full.get_sentence_embedding_dimension() == 2
+
+
 def test_encoder_model_aliases_match_supported_profiles() -> None:
     assert encoder_model_alias("sentence-transformers/all-minilm-l6-v2") == "minilm"
     assert encoder_model_alias("sentence-transformers/all-mpnet-base-v2") == "mpnet"
@@ -144,6 +160,37 @@ def test_encoder_model_aliases_match_supported_profiles() -> None:
     assert encoder_model_alias("all-mpnet-base-v2") == "mpnet"
     assert encoder_model_alias("bge-base-en-v1.5") == "bge"
     assert encoder_model_alias("ruri-v3-130m") == "ruri"
+
+
+def test_encoder_presets_hold_only_identity_fields() -> None:
+    from src.utils.encoder_profiles import (
+        ENCODER_PRESET_FIELDS,
+        ENCODER_PRESETS,
+        encoder_preset,
+    )
+
+    for tag, preset in ENCODER_PRESETS.items():
+        assert tag == tag.lower()
+        assert "model_name" in preset
+        assert set(preset) <= set(ENCODER_PRESET_FIELDS)
+    assert encoder_preset("qwen3") == {
+        "model_name": "Qwen/Qwen3-Embedding-0.6B",
+        "encode_prefix": (
+            "Instruct: Identify the topic or theme of the given sentence\nQuery: "
+        ),
+        "model_kwargs": {"torch_dtype": "bfloat16"},
+    }
+    assert encoder_preset("BGEBASE") == {"model_name": "BAAI/bge-base-en-v1.5"}
+    # A returned preset is a copy: mutating it leaves the table intact.
+    encoder_preset("qwen3")["model_kwargs"]["torch_dtype"] = "float32"
+    assert ENCODER_PRESETS["qwen3"]["model_kwargs"] == {"torch_dtype": "bfloat16"}
+
+
+def test_encoder_preset_rejects_unknown_tags() -> None:
+    from src.utils.encoder_profiles import encoder_preset
+
+    with pytest.raises(ValueError, match="ruri130"):
+        encoder_preset("no-such-encoder")
 
 
 def test_sentence_encoder_explicit_batch_size_overrides_default(monkeypatch) -> None:
@@ -585,3 +632,42 @@ def test_simcse_normalize_embeddings_applies_after_pooling(monkeypatch) -> None:
         rtol=1e-6,
         atol=1e-6,
     )
+
+
+def test_qwen3_prefix_presets_cut_the_dimension_and_label_the_result_path() -> None:
+    from src.utils.encoder_profiles import encoder_preset
+
+    for dim in (64, 128, 256, 512):
+        preset = encoder_preset(f"qwen3_d{dim}")
+        assert preset["model_name"] == "Qwen/Qwen3-Embedding-0.6B"
+        assert preset["truncate_dim"] == dim
+        assert preset["embedding_variant"] == f"qwen3-embedding-0-6b-d{dim}"
+        assert preset["encode_prefix"] == encoder_preset("qwen3")["encode_prefix"]
+    # The 1024-dim cuts of the larger models keep their historical result names.
+    assert "embedding_variant" not in encoder_preset("qwen3_4b")
+    assert "embedding_variant" not in encoder_preset("qwen3")
+
+
+def test_resolve_encoder_settings_explicit_embedding_variant() -> None:
+    default = resolve_encoder_settings(model_name="Qwen/Qwen3-Embedding-0.6B")
+    assert default.embedding_variant == "qwen3-embedding-0-6b"
+    blank = resolve_encoder_settings(
+        model_name="Qwen/Qwen3-Embedding-0.6B", embedding_variant="  "
+    )
+    assert blank.embedding_variant == "qwen3-embedding-0-6b"
+    explicit = resolve_encoder_settings(
+        model_name="Qwen/Qwen3-Embedding-0.6B",
+        truncate_dim=256,
+        embedding_variant="Qwen3-Embedding-0-6b-d256",
+    )
+    assert explicit.embedding_variant == "qwen3-embedding-0-6b-d256"
+    assert explicit.payload()["embedding_variant"] == "qwen3-embedding-0-6b-d256"
+    # "_" separates the fields of a display key, so it cannot appear in the label.
+    with pytest.raises(ValueError, match="embedding_variant"):
+        resolve_encoder_settings(
+            model_name="Qwen/Qwen3-Embedding-0.6B", embedding_variant="qwen3_d256"
+        )
+    with pytest.raises(ValueError, match="embedding_variant"):
+        resolve_encoder_settings(
+            model_name="Qwen/Qwen3-Embedding-0.6B", embedding_variant="-d256"
+        )

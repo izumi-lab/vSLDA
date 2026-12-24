@@ -952,3 +952,33 @@ def test_runtime_artifacts_omit_posterior_mean_by_default(
     # The metrics the summary depends on are still written.
     assert (iteration_dir / "topic_word_train_expected_counts.pkl").exists()
     assert (iteration_dir / "topic_word_train_coverage.json").exists()
+
+
+def test_vmf_preprocessor_applies_pca_transform(tmp_path: Path) -> None:
+    save_pickle(np.array([1.0, 1.0, 1.0]), tmp_path / "embedding_transform_mean.pkl")
+    save_pickle(
+        np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]]),
+        tmp_path / "embedding_transform_projection.pkl",
+    )
+    preprocessor = runtime._vmf_embedding_preprocessor(
+        tmp_path, {"pre_normalize_transform": "pca", "pca_components": 2}
+    )
+    assert preprocessor.output_dim == 2
+    np.testing.assert_allclose(
+        preprocessor.transform(np.array([[2.0, 3.0, 4.0]])), [[1.0, 2.0]]
+    )
+
+
+def test_vmf_preprocessor_pca_requires_projection_and_other_modes_reject_it(
+    tmp_path: Path,
+) -> None:
+    save_pickle(np.zeros(3), tmp_path / "embedding_transform_mean.pkl")
+    with pytest.raises(FileNotFoundError, match="projection"):
+        runtime._vmf_embedding_preprocessor(
+            tmp_path, {"pre_normalize_transform": "pca", "pca_components": 2}
+        )
+    save_pickle(np.zeros((3, 2)), tmp_path / "embedding_transform_projection.pkl")
+    with pytest.raises(ValueError, match="does not use"):
+        runtime._vmf_embedding_preprocessor(
+            tmp_path, {"pre_normalize_transform": "mean_center"}
+        )

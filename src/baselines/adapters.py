@@ -553,7 +553,9 @@ def run_senclu(request: BaselineRunRequest) -> BaselineArtifacts:
 def run_sentlda(request: BaselineRunRequest) -> BaselineArtifacts:
     adapter_runtime_module.use_legacy_category_behavior = use_legacy_category_behavior
     return execute_adapter(
-        spec=BaselineAdapterSpec(model="sentlda", runner_family="sentlda"),
+        spec=BaselineAdapterSpec(
+            model="sentlda", runner_family="sentlda", persist_passes_foldin=True
+        ),
         request=request,
         parse_params=parse_sentlda_params,
         train_fn=train_sentlda,

@@ -310,3 +310,35 @@ def test_run_topic_count_perplexity_analysis_computes_test_predictive_perplexity
     assert row["log_perplexity"] == -row["avg_log_likelihood"]
     assert row["perplexity"] == math.exp(row["log_perplexity"])
     assert row["preprocessed_path"] == str(exp_dir / "test_preprocessed.pkl")
+
+
+def test_transform_and_normalize_documents_applies_pca(tmp_path: Path) -> None:
+    from src.evaluation.diagnostics.topic_count_diagnostics import (
+        _transform_and_normalize_documents,
+    )
+
+    save_pickle(np.array([1.0, 1.0, 1.0]), tmp_path / "embedding_transform_mean.pkl")
+    save_pickle(
+        np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]]),
+        tmp_path / "embedding_transform_projection.pkl",
+    )
+    docs = _transform_and_normalize_documents(
+        exp_dir=tmp_path,
+        raw_encoded_docs=[np.array([[4.0, 5.0, 9.0]]), np.zeros((0, 3))],
+        params={"pre_normalize_transform": "pca", "pca_components": 2},
+        strict=True,
+    )
+    np.testing.assert_allclose(docs[0], [[0.6, 0.8]])
+    assert docs[1].shape[0] == 0
+    (tmp_path / "embedding_transform_projection.pkl").unlink()
+    try:
+        _transform_and_normalize_documents(
+            exp_dir=tmp_path,
+            raw_encoded_docs=[np.array([[4.0, 5.0, 9.0]])],
+            params={"pre_normalize_transform": "pca", "pca_components": 2},
+            strict=True,
+        )
+    except FileNotFoundError as exc:
+        assert "projection" in str(exc)
+    else:  # pragma: no cover - the strict path must raise
+        raise AssertionError("missing projection was not reported")

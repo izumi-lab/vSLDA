@@ -76,6 +76,8 @@ class EncoderConfig:
     embedding_variant: str = "default"
     pre_normalize_transform: str = "none"
     whitening_eps: float = 1e-5
+    # Number of principal components kept under pre_normalize_transform == "pca"; None otherwise.
+    pca_components: Optional[int] = None
 
 
 @dataclass(frozen=True)
